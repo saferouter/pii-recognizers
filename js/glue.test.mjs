@@ -208,6 +208,25 @@ test('an Aadhaar number wins over the Singapore phone shape', () => {
   assert.deepEqual(phone.map((m) => [m.class, m.text]), [['sg_phone', '8123 4567']]);
 });
 
+test('an Aadhaar number starting mid-run is not cut into a phone', () => {
+  // The run starts with a non-phone digit, so the SG phone regex matches
+  // only `6789 0124` and its checksum test used to see just those 8
+  // digits — the Aadhaar was cut mid-run. The enclosing run is 12 digits
+  // and Verhoeff-valid, so the whole number is reported.
+  for (const [text, match, redacted] of [
+    ['Aadhaar 2345 6789 0124 phone', '2345 6789 0124', 'Aadhaar <AADHAAR> phone'],
+    ['Aadhaar 2345-6789-0124 phone', '2345-6789-0124', 'Aadhaar <AADHAAR> phone'],
+  ]) {
+    const found = SR.detect(text);
+    assert.deepEqual(found.map((m) => [m.class, m.text]), [['aadhaar', match]]);
+    assert.equal(found[0].canonical, '234567890124');
+    assert.equal(SR.redact(text), redacted);
+  }
+  // Without a valid checksum the mid-run phone candidate stays.
+  const phone = SR.detect('call 2345 6789 2026');
+  assert.deepEqual(phone.map((m) => [m.class, m.text]), [['sg_phone', '6789 2026']]);
+});
+
 test('a 19-digit card is not cut short by its valid 16-digit prefix', () => {
   // `4111111111111111003` passes Luhn as a whole AND its first 16 digits
   // pass Luhn; the whole run must be reported.

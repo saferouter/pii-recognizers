@@ -188,6 +188,23 @@
     }
     return count;
   }
+  function runBounds(text, start, end) {
+    let runStart = start;
+    let runEnd = end;
+    for (; ; ) {
+      if (runStart > 0 && /\d/.test(text[runStart - 1])) {
+        runStart -= 1;
+      } else if (runStart >= 2 && /[ -]/.test(text[runStart - 1]) && /\d/.test(text[runStart - 2])) {
+        runStart -= 2;
+      } else if (runEnd < text.length && /\d/.test(text[runEnd])) {
+        runEnd += 1;
+      } else if (runEnd + 1 < text.length && /[ -]/.test(text[runEnd]) && /\d/.test(text[runEnd + 1])) {
+        runEnd += 2;
+      } else {
+        return { runStart, runEnd };
+      }
+    }
+  }
   function candidateSpans(run, from, minLength, maxLength, longestFirst = false) {
     const bounds = runBoundaries(run);
     const digitsAt = new Uint32Array(run.length + 1);
@@ -1723,8 +1740,13 @@
   var NRIC_FIN_RE = /(?<![A-Za-z0-9])[STFGMstfgm][0-9]{7}[A-Za-z](?![A-Za-z0-9])/g;
   var UEN_RE = /(?<![A-Za-z0-9])(?:[0-9]{8}[A-Za-z]|[0-9]{9}[A-Za-z]|[RSTrst][0-9]{2}[A-Za-z]{2}[0-9]{4}[A-Za-z])(?![A-Za-z0-9])/g;
   var SG_PHONE_RE = /(?<![A-Za-z0-9])(?:\+65[ -]?)?(?:6[0-9]{3}|[89][0-9]{3})[ -]?[0-9]{4}(?:(?:-| )?[0-9])*(?![ -]?[0-9])(?![A-Za-z0-9])/g;
+  function enclosingRunVerhoeffValid(raw, match) {
+    const run = typeof match.run === "string" ? match.run : raw;
+    if (!/^(?:[0-9]{12}|[0-9]{4}[ -][0-9]{4}[ -][0-9]{4})$/.test(run)) return false;
+    return verhoeffValid(run);
+  }
   function narrowSgPhone(raw, match) {
-    if (!prefixPresent(raw) && verhoeffValid(raw)) return null;
+    if (!prefixPresent(raw) && (verhoeffValid(raw) || enclosingRunVerhoeffValid(raw, match))) return null;
     const prefix = raw.match(/^\+65[ -]?/);
     const prefixEnd = prefix ? prefix[0].length : 0;
     for (const [from, to] of candidateSpans(raw, prefixEnd, 8, 8)) {
@@ -2553,6 +2575,22 @@
     }
     return "strong";
   }
+  function buildMatchContext(text, start, end) {
+    const windowStart = Math.max(0, start - CONTEXT_WINDOW);
+    const windowEnd = Math.min(text.length, end + CONTEXT_WINDOW);
+    const { runStart, runEnd } = runBounds(text, start, end);
+    return {
+      start,
+      end,
+      windowStart,
+      windowEnd,
+      runStart,
+      runEnd,
+      window: text.slice(windowStart, windowEnd),
+      run: text.slice(runStart, runEnd),
+      text
+    };
+  }
   function validatedNarrowedSpan(narrowed, matchStart, matchEnd, recognizerId) {
     const start = narrowed.start;
     const end = narrowed.end;
@@ -2607,27 +2645,25 @@
         }
         let end = start + raw.length;
         if (spec.narrow) {
-          const narrowed = spec.narrow(
-            raw,
-            { start, end, text: normalizedText },
-            callOptions
+          const matchContext2 = buildMatchContext(
+            normalizedText,
+            start,
+            end
           );
+          const narrowed = spec.narrow(raw, matchContext2, callOptions);
           if (!narrowed) continue;
           [start, end] = validatedNarrowedSpan(narrowed, start, end, spec.id);
           raw = normalizedText.slice(start, end);
         }
         if (overlaps(merged.starts, merged.ends, start, end) || overlaps(pass.starts, pass.ends, start, end)) continue;
         if (spec.validator && !spec.validator(raw, callOptions)) continue;
-        const windowStart = Math.max(0, start - CONTEXT_WINDOW);
-        const windowEnd = Math.min(normalizedText.length, end + CONTEXT_WINDOW);
-        const window = normalizedText.slice(windowStart, windowEnd);
-        const matchContext = { start, end, windowStart, windowEnd, text: raw };
-        if (spec.contextRequired && !hasKeywordMatch(spec.contextKeywords, window)) continue;
+        const matchContext = buildMatchContext(normalizedText, start, end);
+        if (spec.contextRequired && !hasKeywordMatch(spec.contextKeywords, matchContext.window)) continue;
         const preceding = normalizedText.slice(Math.max(0, start - NEGATIVE_CONTEXT_LOOKBEHIND), start);
-        if (isDisqualified(spec, raw, window, preceding, matchContext, callOptions)) continue;
+        if (isDisqualified(spec, raw, matchContext.window, preceding, matchContext, callOptions)) continue;
         pass.starts.push(start);
         pass.ends.push(end);
-        const strength = spec.strengthFn ? spec.strengthFn(raw, window, matchContext, callOptions) : defaultStrength(spec, window);
+        const strength = spec.strengthFn ? spec.strengthFn(raw, matchContext.window, matchContext, callOptions) : defaultStrength(spec, matchContext.window);
         const canonicalValue = spec.canonicalizer ? spec.canonicalizer(raw, callOptions) : raw;
         const result = {
           class: spec.id,

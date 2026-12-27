@@ -13,6 +13,7 @@ from .context import (
     NEGATIVE_CONTEXT_LOOKBEHIND,
     has_keyword_match,
 )
+from .digit_runs import run_bounds
 from .normalization import normalize_digits
 from ..registry.registry import call_hook
 
@@ -257,6 +258,31 @@ def _default_strength(spec, raw, window):
     return "strong"
 
 
+def _build_match_context(text, start, end):
+    """Match context for recognizer hooks.
+
+    ``start``/``end`` are the absolute span in the normalised text,
+    ``window_start``/``window_end`` the bounds of the context window slice,
+    ``run_start``/``run_end`` the bounds of the enclosing digit run (see
+    ``digit_runs.run_bounds``), ``window``/``run`` the corresponding slices
+    and ``text`` the matched source text.
+    """
+    window_start = max(0, start - CONTEXT_WINDOW)
+    window_end = min(len(text), end + CONTEXT_WINDOW)
+    run_start, run_end = run_bounds(text, start, end)
+    return {
+        "start": start,
+        "end": end,
+        "window_start": window_start,
+        "window_end": window_end,
+        "run_start": run_start,
+        "run_end": run_end,
+        "window": text[window_start:window_end],
+        "run": text[run_start:run_end],
+        "text": text,
+    }
+
+
 def _narrowed_span(narrowed, match_start, match_end, recognizer_id):
     """Validate the span returned by a recognizer's ``narrow_fn`` hook.
 
@@ -373,10 +399,12 @@ def detect(
                 # The recognizer may narrow the regex match to the
                 # identifier actually inside it (or reject it); the narrowed
                 # span participates in claiming, validation and the result.
+                # The context carries the enclosing digit-run bounds so
+                # hooks can reason about the whole run.
                 narrowed = call_hook(
                     spec.narrow_fn,
                     raw,
-                    {"start": start, "end": end, "text": text},
+                    _build_match_context(text, start, end),
                     call_options,
                 )
                 if not narrowed:
@@ -389,16 +417,10 @@ def detect(
                 continue
             if not spec.validate(raw, call_options):
                 continue
-            window_start = max(0, start - CONTEXT_WINDOW)
-            window_end = min(len(text), end + CONTEXT_WINDOW)
-            window = text[window_start:window_end]
-            match_context = {
-                "start": start,
-                "end": end,
-                "window_start": window_start,
-                "window_end": window_end,
-                "text": raw,
-            }
+            # Rebuild after narrowing: the context, window and run bounds
+            # must describe the reported span.
+            match_context = _build_match_context(text, start, end)
+            window = match_context["window"]
             if spec.context_required and not has_keyword_match(
                 spec.context_keywords, window
             ):

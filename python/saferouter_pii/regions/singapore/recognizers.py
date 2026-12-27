@@ -27,6 +27,18 @@ _SG_PHONE = re.compile(
 )
 
 
+def _enclosing_run_verhoeff_valid(raw, match):
+    """True when the digit run enclosing the match is itself a 12-digit
+    Verhoeff-valid number in an Aadhaar grouping (4-4-4 — any mix of
+    space/hyphen separators — or ungrouped).  Hooks called directly
+    (tests) may omit the run bounds; the match then stands in for the
+    run."""
+    run = match.get("run", raw)
+    if not re.fullmatch(r"(?:[0-9]{12}|[0-9]{4}[ -][0-9]{4}[ -][0-9]{4})", run):
+        return False
+    return verhoeff_valid(run)
+
+
 def _narrow_sg_phone(raw, match, options=None):
     # The regex consumes the whole digit run after the (+65) prefix so a
     # trailing glued number (a reference, another phone) cannot hide the
@@ -35,9 +47,15 @@ def _narrow_sg_phone(raw, match, options=None):
     # A checksum-validated identifier beats the phone shape: a 12-digit
     # Verhoeff-valid Aadhaar number grouped 4-4-4 (or its ungrouped form)
     # near a phone word must be reported as Aadhaar, not cut into an
-    # 8-digit phone that leaves the last group behind. The +65 prefix is
-    # explicitly Singapore, so prefixed matches never defer.
-    if not re.match(r"\+65[ -]?", raw) and verhoeff_valid(raw):
+    # 8-digit phone that leaves the last group behind. The checksum test
+    # considers the enclosing run, not just the match: when the run starts
+    # with a non-phone digit (`Aadhaar 2345 6789 0124`) the regex match
+    # begins mid-run and only holds the trailing 8 digits, which pass
+    # neither check on their own. The +65 prefix is explicitly Singapore,
+    # so prefixed matches never defer.
+    if not re.match(r"\+65[ -]?", raw) and (
+        verhoeff_valid(raw) or _enclosing_run_verhoeff_valid(raw, match)
+    ):
         return None
     prefix = re.match(r"\+65[ -]?", raw)
     prefix_end = prefix.end() if prefix else 0

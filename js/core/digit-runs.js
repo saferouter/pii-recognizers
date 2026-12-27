@@ -37,6 +37,46 @@ export function digitCount(run, from, to) {
 }
 
 /**
+ * Bounds of the digit run enclosing `text[start, end)`: expanded left over
+ * contiguous digits and over `space/hyphen + digit` pairs, and right the
+ * same way. Runs are groups joined by single spaces or hyphens, like the
+ * recognizer regexes see them — other whitespace (a newline, a tab)
+ * separates numbers, so it bounds the run. Recognizer hooks use the
+ * bounds to reason about the whole run a match sits in (e.g. to decline when the enclosing run is a checksum-valid
+ * identifier, or when a longer account run is named by context), not just
+ * about the matched substring.
+ */
+export function runBounds(text, start, end) {
+  let runStart = start;
+  let runEnd = end;
+  // Each step strictly extends one bound, so the loop runs to a fixpoint:
+  // expand over digits and over separator+digit pairs until neither side
+  // can move. A single pass is not enough — a start inside a group lands
+  // on a digit after a separator step and must keep expanding left.
+  for (;;) {
+    if (runStart > 0 && /\d/.test(text[runStart - 1])) {
+      runStart -= 1;
+    } else if (
+      runStart >= 2
+      && /[ -]/.test(text[runStart - 1])
+      && /\d/.test(text[runStart - 2])
+    ) {
+      runStart -= 2;
+    } else if (runEnd < text.length && /\d/.test(text[runEnd])) {
+      runEnd += 1;
+    } else if (
+      runEnd + 1 < text.length
+      && /[ -]/.test(text[runEnd])
+      && /\d/.test(text[runEnd + 1])
+    ) {
+      runEnd += 2;
+    } else {
+      return { runStart, runEnd };
+    }
+  }
+}
+
+/**
  * Candidate sub-spans `[relativeStart, relativeEnd]` of a matched run that
  * start at `from` and end at a group boundary, holding between `minLength`
  * and `maxLength` digits, ordered by the caller's preference:

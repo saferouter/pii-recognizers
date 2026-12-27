@@ -39,6 +39,49 @@ def digit_count(run, start, end):
     return sum(1 for char in run[start:end] if "0" <= char <= "9")
 
 
+_DIGIT = re.compile(r"[0-9]")
+# Runs are groups joined by single spaces or hyphens, like the recognizer
+# regexes see them — other whitespace (a newline, a tab) separates
+# numbers, so it bounds the run.
+_SEPARATOR = re.compile(r"[ -]")
+
+
+def run_bounds(text, start, end):
+    """Bounds of the digit run enclosing ``text[start:end]``.
+
+    Expanded left over contiguous digits and over ``separator + digit``
+    pairs, and right the same way. Recognizer hooks use this to reason
+    about the whole run a match sits in (e.g. to decline when the enclosing
+    run is a checksum-valid identifier, or when a longer account run is
+    named by context), not just about the matched substring.
+    """
+    run_start, run_end = start, end
+    # Each step strictly extends one bound, so the loop runs to a
+    # fixpoint: expand over digits and over separator+digit pairs until
+    # neither side can move. A single pass is not enough — a start inside
+    # a group lands on a digit after a separator step and must keep
+    # expanding left.
+    while True:
+        if run_start > 0 and _DIGIT.match(text[run_start - 1]):
+            run_start -= 1
+        elif (
+            run_start >= 2
+            and _SEPARATOR.match(text[run_start - 1])
+            and _DIGIT.match(text[run_start - 2])
+        ):
+            run_start -= 2
+        elif run_end < len(text) and _DIGIT.match(text[run_end]):
+            run_end += 1
+        elif (
+            run_end + 1 < len(text)
+            and _SEPARATOR.match(text[run_end])
+            and _DIGIT.match(text[run_end + 1])
+        ):
+            run_end += 2
+        else:
+            return run_start, run_end
+
+
 def candidate_spans(run, start, min_length, max_length, longest_first=False):
     """Candidate sub-spans ``[relativeStart, relativeEnd]`` of a matched run.
 

@@ -13,13 +13,27 @@ const UEN_RE = /(?<![A-Za-z0-9])(?:[0-9]{8}[A-Za-z]|[0-9]{9}[A-Za-z]|[RSTrst][0-
 // number; `narrow` re-finds the 8-digit phone inside the run.
 const SG_PHONE_RE = /(?<![A-Za-z0-9])(?:\+65[ -]?)?(?:6[0-9]{3}|[89][0-9]{3})[ -]?[0-9]{4}(?:(?:-| )?[0-9])*(?![ -]?[0-9])(?![A-Za-z0-9])/g;
 
+// True when the digit run enclosing the match is itself a 12-digit
+// Verhoeff-valid number in an Aadhaar grouping (4-4-4 — any mix of
+// space/hyphen separators — or ungrouped). Hooks called directly (tests)
+// may omit the run bounds; the match then stands in for the run.
+function enclosingRunVerhoeffValid(raw, match) {
+  const run = typeof match.run === 'string' ? match.run : raw;
+  if (!/^(?:[0-9]{12}|[0-9]{4}[ -][0-9]{4}[ -][0-9]{4})$/.test(run)) return false;
+  return verhoeffValid(run);
+}
+
 function narrowSgPhone(raw, match) {
   // A checksum-validated identifier beats the phone shape: a 12-digit
   // Verhoeff-valid Aadhaar number grouped 4-4-4 (or its ungrouped form)
   // near a phone word must be reported as Aadhaar, not cut into an
-  // 8-digit phone that leaves the last group behind. The +65 prefix is
-  // explicitly Singapore, so prefixed matches never defer.
-  if (!prefixPresent(raw) && verhoeffValid(raw)) return null;
+  // 8-digit phone that leaves the last group behind. The checksum test
+  // considers the enclosing run, not just the match: when the run starts
+  // with a non-phone digit (`Aadhaar 2345 6789 0124`) the regex match
+  // begins mid-run and only holds the trailing 8 digits, which pass
+  // neither check on their own. The +65 prefix is explicitly Singapore,
+  // so prefixed matches never defer.
+  if (!prefixPresent(raw) && (verhoeffValid(raw) || enclosingRunVerhoeffValid(raw, match))) return null;
   const prefix = raw.match(/^\+65[ -]?/);
   const prefixEnd = prefix ? prefix[0].length : 0;
   for (const [from, to] of candidateSpans(raw, prefixEnd, 8, 8)) {

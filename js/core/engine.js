@@ -5,6 +5,7 @@ import {
   CONTEXT_WINDOW, NEGATIVE_CONTEXT_LOOKBEHIND, hasKeywordMatch,
 } from './context.js';
 import { normalizeDigits } from './normalization.js';
+import { runBounds } from './digit-runs.js';
 import { allRecognizers, specMetadata } from '../registry/registry.js';
 
 export function knownRegions() {
@@ -135,10 +136,28 @@ function defaultStrength(spec, window) {
 
 // A recognizer hook that needs to know where its candidate lives receives a
 // match context instead of re-searching for the matched text: `start`/`end`
-// are the absolute span in the normalised text, `windowStart`/`windowEnd` the
-// bounds of the context window slice, and `text` the matched (digit-normalised)
-// source text. Per-call recognizer options (see resolveRecognizerOptions) are
-// passed to every hook as a trailing argument.
+// are the absolute span in the normalised text, `windowStart`/`windowEnd`
+// the bounds of the context window slice, `runStart`/`runEnd` the bounds of
+// the enclosing digit run (see core/digit-runs.js), and `text` the matched
+// (digit-normalised) source text. Per-call recognizer options (see
+// resolveRecognizerOptions) are passed to every hook as a trailing argument.
+function buildMatchContext(text, start, end) {
+  const windowStart = Math.max(0, start - CONTEXT_WINDOW);
+  const windowEnd = Math.min(text.length, end + CONTEXT_WINDOW);
+  const { runStart, runEnd } = runBounds(text, start, end);
+  return {
+    start,
+    end,
+    windowStart,
+    windowEnd,
+    runStart,
+    runEnd,
+    window: text.slice(windowStart, windowEnd),
+    run: text.slice(runStart, runEnd),
+    text,
+  };
+}
+
 // A recognizer `narrow` hook must return a span contained within the regex
 // match it refines: integer offsets, a non-empty span, and no text outside
 // the original match. This keeps a future recognizer hook from accidentally
@@ -219,12 +238,15 @@ export function detect(text, options) {
       if (spec.narrow) {
         // The recognizer may narrow the regex match to the identifier
         // actually inside it (or reject it); the narrowed span participates
-        // in claiming, validation and the reported result.
-        const narrowed = spec.narrow(
-          raw,
-          { start, end, text: normalizedText },
-          callOptions,
+        // in claiming, validation and the reported result. The context
+        // carries the enclosing digit-run bounds so hooks can reason about
+        // the whole run, not just the matched substring.
+        const matchContext = buildMatchContext(
+          normalizedText,
+          start,
+          end,
         );
+        const narrowed = spec.narrow(raw, matchContext, callOptions);
         if (!narrowed) continue;
         [start, end] = validatedNarrowedSpan(narrowed, start, end, spec.id);
         raw = normalizedText.slice(start, end);
@@ -232,18 +254,17 @@ export function detect(text, options) {
       if (overlaps(merged.starts, merged.ends, start, end) ||
           overlaps(pass.starts, pass.ends, start, end)) continue;
       if (spec.validator && !spec.validator(raw, callOptions)) continue;
-      const windowStart = Math.max(0, start - CONTEXT_WINDOW);
-      const windowEnd = Math.min(normalizedText.length, end + CONTEXT_WINDOW);
-      const window = normalizedText.slice(windowStart, windowEnd);
-      const matchContext = { start, end, windowStart, windowEnd, text: raw };
-      if (spec.contextRequired && !hasKeywordMatch(spec.contextKeywords, window)) continue;
+      // Rebuild after narrowing: the context, window and run bounds must
+      // describe the reported span.
+      const matchContext = buildMatchContext(normalizedText, start, end);
+      if (spec.contextRequired && !hasKeywordMatch(spec.contextKeywords, matchContext.window)) continue;
       const preceding = normalizedText.slice(Math.max(0, start - NEGATIVE_CONTEXT_LOOKBEHIND), start);
-      if (isDisqualified(spec, raw, window, preceding, matchContext, callOptions)) continue;
+      if (isDisqualified(spec, raw, matchContext.window, preceding, matchContext, callOptions)) continue;
       pass.starts.push(start);
       pass.ends.push(end);
       const strength = spec.strengthFn
-        ? spec.strengthFn(raw, window, matchContext, callOptions)
-        : defaultStrength(spec, window);
+        ? spec.strengthFn(raw, matchContext.window, matchContext, callOptions)
+        : defaultStrength(spec, matchContext.window);
       const canonicalValue = spec.canonicalizer ? spec.canonicalizer(raw, callOptions) : raw;
       const result = {
         class: spec.id,

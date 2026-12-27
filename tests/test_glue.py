@@ -222,6 +222,29 @@ class GluedNumberTest(unittest.TestCase):
             [("sg_phone", "8123 4567")],
         )
 
+    def test_an_aadhaar_number_starting_mid_run_is_not_cut_into_a_phone(self):
+        # The run starts with a non-phone digit, so the SG phone regex
+        # matches only `6789 0124` and its checksum test used to see just
+        # those 8 digits — the Aadhaar was cut mid-run. The enclosing run
+        # is 12 digits and Verhoeff-valid, so the whole number is reported.
+        for text, match, redacted in (
+            ("Aadhaar 2345 6789 0124 phone", "2345 6789 0124", "Aadhaar <AADHAAR> phone"),
+            ("Aadhaar 2345-6789-0124 phone", "2345-6789-0124", "Aadhaar <AADHAAR> phone"),
+        ):
+            found = sp.detect(text)
+            self.assertEqual(
+                [(m["class"], m["text"]) for m in found],
+                [("aadhaar", match)],
+            )
+            self.assertEqual(found[0]["canonical"], "234567890124")
+            self.assertEqual(sp.redact(text), redacted)
+        # Without a valid checksum the mid-run phone candidate stays.
+        phone = sp.detect("call 2345 6789 2026")
+        self.assertEqual(
+            [(m["class"], m["text"]) for m in phone],
+            [("sg_phone", "6789 2026")],
+        )
+
     def test_a_19_digit_card_is_not_cut_short_by_its_valid_prefix(self):
         # `4111111111111111003` passes Luhn as a whole AND its first 16
         # digits pass Luhn; the whole run must be reported.
