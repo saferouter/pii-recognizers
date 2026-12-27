@@ -34,6 +34,11 @@ def run_boundaries(run):
     return bounds
 
 
+def digit_count(run, start, end):
+    """Number of ASCII digits in ``run[start:end]``."""
+    return sum(1 for char in run[start:end] if "0" <= char <= "9")
+
+
 def candidate_spans(run, start, min_length, max_length, longest_first=False):
     """Candidate sub-spans ``[relativeStart, relativeEnd]`` of a matched run.
 

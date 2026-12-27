@@ -3,6 +3,7 @@
 import { hasKeywordMatch } from '../../core/context.js';
 import { candidateSpans } from '../../core/digit-runs.js';
 import { asciiDigits } from '../../core/normalization.js';
+import { verhoeffValid } from '../india/validators.js';
 import { registerRecognizer } from '../../registry/registry.js';
 
 const NRIC_FIN_RE = /(?<![A-Za-z0-9])[STFGMstfgm][0-9]{7}[A-Za-z](?![A-Za-z0-9])/g;
@@ -13,6 +14,12 @@ const UEN_RE = /(?<![A-Za-z0-9])(?:[0-9]{8}[A-Za-z]|[0-9]{9}[A-Za-z]|[RSTrst][0-
 const SG_PHONE_RE = /(?<![A-Za-z0-9])(?:\+65[ -]?)?(?:6[0-9]{3}|[89][0-9]{3})[ -]?[0-9]{4}(?:(?:-| )?[0-9])*(?![ -]?[0-9])(?![A-Za-z0-9])/g;
 
 function narrowSgPhone(raw, match) {
+  // A checksum-validated identifier beats the phone shape: a 12-digit
+  // Verhoeff-valid Aadhaar number grouped 4-4-4 (or its ungrouped form)
+  // near a phone word must be reported as Aadhaar, not cut into an
+  // 8-digit phone that leaves the last group behind. The +65 prefix is
+  // explicitly Singapore, so prefixed matches never defer.
+  if (!prefixPresent(raw) && verhoeffValid(raw)) return null;
   const prefix = raw.match(/^\+65[ -]?/);
   const prefixEnd = prefix ? prefix[0].length : 0;
   for (const [from, to] of candidateSpans(raw, prefixEnd, 8, 8)) {
@@ -22,6 +29,10 @@ function narrowSgPhone(raw, match) {
     }
   }
   return null;
+}
+
+function prefixPresent(raw) {
+  return /^\+65[ -]?/.test(raw);
 }
 
 const NRIC_WEIGHTS = [2, 7, 6, 5, 4, 3, 2];

@@ -195,6 +195,63 @@ test('narrow() must return offsets inside the matched span', () => {
   }
 });
 
+test('an Aadhaar number wins over the Singapore phone shape', () => {
+  // `834567890123` is Verhoeff-valid and starts with 8, so the SG phone
+  // shape (6/8/9 + 7 digits) also fits its first 8 digits. The checksum
+  // wins: the whole Aadhaar is reported and redacted, not a cut phone.
+  const text = 'call 8345 6789 0123';
+  const found = SR.detect(text);
+  assert.deepEqual(found.map((m) => [m.class, m.text]), [['aadhaar', '8345 6789 0123']]);
+  assert.equal(SR.redact(text), 'call <AADHAAR>');
+  // Without a valid checksum the phone shape still claims the run.
+  const phone = SR.detect('call 8123 4567 2026');
+  assert.deepEqual(phone.map((m) => [m.class, m.text]), [['sg_phone', '8123 4567']]);
+});
+
+test('a 19-digit card is not cut short by its valid 16-digit prefix', () => {
+  // `4111111111111111003` passes Luhn as a whole AND its first 16 digits
+  // pass Luhn; the whole run must be reported.
+  const text = 'card 4111 1111 1111 1111 003';
+  const found = SR.detect(text);
+  assert.deepEqual(found.map((m) => [m.class, m.text]), [['credit_card', '4111 1111 1111 1111 003']]);
+  assert.equal(found[0].canonical, '4111111111111111003');
+  assert.equal(SR.redact(text), 'card <CREDIT_CARD>');
+  // A shorter glued number that does not extend the Luhn-valid run is
+  // still left in place (shortest-first on the full-run reject).
+  const cvv = SR.detect('card 4111 1111 1111 1111 123');
+  assert.deepEqual(cvv.map((m) => m.text), ['4111 1111 1111 1111']);
+});
+
+test('a card is detected after a preceding number', () => {
+  const text = 'ref 9876543210123456 4111 1111 1111 1111';
+  const found = SR.detect(text);
+  assert.ok(found.some((m) => m.class === 'credit_card' && m.text === '4111 1111 1111 1111'), JSON.stringify(found));
+  const card = found.find((m) => m.class === 'credit_card');
+  assert.equal(text.slice(card.start, card.end), '4111 1111 1111 1111');
+  assert.equal(SR.redact(text).includes('<CREDIT_CARD>'), true);
+});
+
+test('bank context keeps mobile narrow from splitting an account run', () => {
+  // `9876543210 1234` is one bank-shaped run: mobile and mobile91 decline
+  // it when bank context names it AND the run holds more digits than the
+  // phone, restoring the pre-run-detection claim order (the NANP-shape
+  // claim over the first 10 digits predates the digit-run change, so bank
+  // still cannot claim the whole run under the global scope — documented
+  // limitation).
+  const found = SR.detect('bank account 9876543210 1234');
+  assert.ok(!found.some((m) => m.class === 'mobile' || m.class === 'mobile91'));
+  // A run that is exactly the phone's length cannot be split: mobile
+  // keeps it, as pinned by the cross-class claiming tests.
+  assert.deepEqual(
+    SR.detect('bank account 9876543210').map((m) => [m.class, m.text]),
+    [['mobile', '9876543210']]
+  );
+  // Mobile detection away from bank context is unchanged.
+  assert.deepEqual(
+    SR.detect('call 9876543210 123').map((m) => [m.class, m.text]),
+    [['mobile', '9876543210']]
+  );
+});
 test('the first number of a glued run wins and the rest stays detected', () => {
   // A separator-glued pair of phones: the old guard missed the first one
   // entirely. Both numbers are still detected; the second was and remains

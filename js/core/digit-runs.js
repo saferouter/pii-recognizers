@@ -27,6 +27,15 @@ export function runBoundaries(run) {
   return bounds;
 }
 
+/** Number of ASCII digits in `run[from, to)`. */
+export function digitCount(run, from, to) {
+  let count = 0;
+  for (let i = from; i < to; i += 1) {
+    if (run[i] >= '0' && run[i] <= '9') count += 1;
+  }
+  return count;
+}
+
 /**
  * Candidate sub-spans `[relativeStart, relativeEnd]` of a matched run that
  * start at `from` and end at a group boundary, holding between `minLength`

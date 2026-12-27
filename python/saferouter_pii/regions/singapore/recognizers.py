@@ -11,6 +11,7 @@ import re
 from ...core.context import has_keyword_match
 from ...core.digit_runs import candidate_spans
 from ...core.normalization import ascii_digits
+from ..india.validators import verhoeff_valid
 from ...registry import RecognizerSpec, register_recognizer
 
 _NRIC_FIN = re.compile(
@@ -30,6 +31,14 @@ def _narrow_sg_phone(raw, match, options=None):
     # The regex consumes the whole digit run after the (+65) prefix so a
     # trailing glued number (a reference, another phone) cannot hide the
     # number; narrow_fn re-finds the 8-digit phone inside the run.
+    #
+    # A checksum-validated identifier beats the phone shape: a 12-digit
+    # Verhoeff-valid Aadhaar number grouped 4-4-4 (or its ungrouped form)
+    # near a phone word must be reported as Aadhaar, not cut into an
+    # 8-digit phone that leaves the last group behind. The +65 prefix is
+    # explicitly Singapore, so prefixed matches never defer.
+    if not re.match(r"\+65[ -]?", raw) and verhoeff_valid(raw):
+        return None
     prefix = re.match(r"\+65[ -]?", raw)
     prefix_end = prefix.end() if prefix else 0
     for _start, end, _count in candidate_spans(raw, prefix_end, 8, 8):

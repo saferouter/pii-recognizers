@@ -203,6 +203,75 @@ class GluedNumberTest(unittest.TestCase):
             if "narrow_test" in _REGISTRATION_ORDER:
                 _REGISTRATION_ORDER.remove("narrow_test")
 
+    def test_an_aadhaar_number_wins_over_the_singapore_phone_shape(self):
+        # `834567890123` is Verhoeff-valid and starts with 8, so the SG
+        # phone shape (6/8/9 + 7 digits) also fits its first 8 digits. The
+        # checksum wins: the whole Aadhaar is reported and redacted, not a
+        # cut phone.
+        text = "call 8345 6789 0123"
+        found = sp.detect(text)
+        self.assertEqual(
+            [(m["class"], m["text"]) for m in found],
+            [("aadhaar", "8345 6789 0123")],
+        )
+        self.assertEqual(sp.redact(text), "call <AADHAAR>")
+        # Without a valid checksum the phone shape still claims the run.
+        phone = sp.detect("call 8123 4567 2026")
+        self.assertEqual(
+            [(m["class"], m["text"]) for m in phone],
+            [("sg_phone", "8123 4567")],
+        )
+
+    def test_a_19_digit_card_is_not_cut_short_by_its_valid_prefix(self):
+        # `4111111111111111003` passes Luhn as a whole AND its first 16
+        # digits pass Luhn; the whole run must be reported.
+        text = "card 4111 1111 1111 1111 003"
+        found = sp.detect(text)
+        self.assertEqual(
+            [(m["class"], m["text"]) for m in found],
+            [("credit_card", "4111 1111 1111 1111 003")],
+        )
+        self.assertEqual(found[0]["canonical"], "4111111111111111003")
+        self.assertEqual(sp.redact(text), "card <CREDIT_CARD>")
+        # A shorter glued number that does not extend the Luhn-valid run is
+        # still left in place (shortest-first on the full-run reject).
+        cvv = sp.detect("card 4111 1111 1111 1111 123")
+        self.assertEqual([m["text"] for m in cvv], ["4111 1111 1111 1111"])
+
+    def test_a_card_is_detected_after_a_preceding_number(self):
+        text = "ref 9876543210123456 4111 1111 1111 1111"
+        found = sp.detect(text)
+        cards = [m for m in found if m["class"] == "credit_card"]
+        self.assertTrue(cards, str(found))
+        self.assertEqual(cards[0]["text"], "4111 1111 1111 1111")
+        self.assertEqual(
+            text[cards[0]["start"]:cards[0]["end"]], "4111 1111 1111 1111"
+        )
+        self.assertIn("<CREDIT_CARD>", sp.redact(text))
+
+    def test_bank_context_keeps_mobile_narrow_from_splitting_an_account_run(self):
+        # `9876543210 1234` is one bank-shaped run: mobile and mobile91
+        # decline it when bank context names it, restoring the
+        # pre-run-detection claim order (the NANP-shape claim over the first
+        # 10 digits predates the digit-run change, so bank still cannot
+        # claim the whole run under the global scope — documented
+        # limitation).
+        found = sp.detect("bank account 9876543210 1234")
+        self.assertFalse(
+            any(m["class"] in ("mobile", "mobile91") for m in found)
+        )
+        # A run that is exactly the phone's length cannot be split: mobile
+        # keeps it, as pinned by the cross-class claiming tests.
+        self.assertEqual(
+            [(m["class"], m["text"]) for m in sp.detect("bank account 9876543210")],
+            [("mobile", "9876543210")],
+        )
+        # Mobile detection away from bank context is unchanged.
+        self.assertEqual(
+            [(m["class"], m["text"]) for m in sp.detect("call 9876543210 123")],
+            [("mobile", "9876543210")],
+        )
+
     def test_first_number_of_a_glued_run_wins_and_the_rest_stays_detected(self):
         # A separator-glued pair of phones: the old guard missed the first
         # one entirely. Both numbers are still detected; the second was and

@@ -58,10 +58,6 @@ export function registerRecognizer(spec) {
     // validation for dates); such classes report validated: true.
     reportsValidated: Boolean(spec.reportsValidated),
     strengthFn: spec.strengthFn || null,
-    // Non-checksum validators may still vouch for the match (e.g. calendar
-    // validation for dates); such classes report validated: true.
-    reportsValidated: Boolean(spec.reportsValidated),
-    strengthFn: spec.strengthFn || null,
     // Optional hook invoked exactly once per detect() call to resolve the
     // recognizer's effective per-call configuration; the returned (complete,
     // ideally frozen) snapshot is then passed to every hook of that

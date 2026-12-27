@@ -6,12 +6,13 @@ validators, context rules, priority relative ordering and placeholders.
 
 import re
 
-from ...core.context import has_keyword_match
-from ...core.digit_runs import candidate_spans
+from ...core.context import CONTEXT_WINDOW, has_keyword_match
+from ...core.digit_runs import candidate_spans, digit_count
 from ...core.normalization import collapse_whitespace
 from ...registry import RecognizerSpec, register_recognizer
 from . import validators as _v
 from .patterns import (
+    AADHAAR_CORE,
     CLASSES as _OLD_CLASSES,
     CONTEXT_KEYWORDS,
     CONTEXT_REQUIRED,
@@ -97,7 +98,7 @@ def _bank_disqualified(raw, window, preceding, recognizer_id):
     if has_keyword_match(CONTEXT_KEYWORDS["bank"], window):
         return False
     if (
-        REGEX["aadhaar"].fullmatch(raw)
+        AADHAAR_CORE.fullmatch(raw)
         and not _v.verhoeff_valid(raw)
         and has_keyword_match(INVALID_FALLBACK_CONTEXT["aadhaar"], window)
     ):
@@ -129,6 +130,24 @@ def _narrow_fixed_length(raw, match, min_length, max_length, validate, longest_f
     return None
 
 
+# Bank context names the run: ``bank account 9876543210 1234`` is one bank
+# account, not a mobile plus a glued number. When bank context is present
+# and the run holds more digits than the phone, mobile/mobile91 decline so
+# the (later-priority) bank recognizer can claim the run whole. A run that
+# is exactly the phone's length cannot be split, so mobile keeps it (the
+# pinned cross-class behaviour, e.g. ``Savings 9876543210 ...``).
+def _bank_context_present(match):
+    window_start = max(0, match["start"] - CONTEXT_WINDOW)
+    window_end = min(len(match["text"]), match["end"] + CONTEXT_WINDOW)
+    return has_keyword_match(
+        CONTEXT_KEYWORDS["bank"], match["text"][window_start:window_end]
+    )
+
+
+def _run_digits(raw, start=0):
+    return digit_count(raw, start, len(raw))
+
+
 _NARROW = {
     "aadhaar": lambda raw, match: _narrow_fixed_length(
         raw, match, 12, 12, _v.verhoeff_valid
@@ -140,13 +159,20 @@ _NARROW = {
     ),
     # Bare mobiles have no validator hook; the shape (10 digits, [6-9]
     # start) is pinned by the regex and the count by the narrow range.
-    "mobile": lambda raw, match: _narrow_fixed_length(
-        raw, match, 10, 10, lambda text: True
+    "mobile": lambda raw, match: (
+        None
+        if _bank_context_present(match) and _run_digits(raw) > 10
+        else _narrow_fixed_length(raw, match, 10, 10, lambda text: True)
     ),
 }
 
 
 def _narrow_mobile91(raw, match, options=None):
+    if _bank_context_present(match):
+        prefix = re.match(r"\+91(?:-|\s)?", raw)
+        prefix_end = prefix.end() if prefix else 0
+        if _run_digits(raw, prefix_end) > 10:
+            return None
     # The +91 prefix is part of the match; the 10 mobile digits after it are
     # found inside the run (exactly one candidate has that count).
     prefix = re.match(r"\+91(?:-|\s)?", raw)

@@ -1,10 +1,10 @@
 // Indian identifier recognizer declarations. All pre-existing Indian rules are
 // preserved with their shapes, validators, context rules and priority order.
 
-import { hasKeywordMatch } from '../../core/context.js';
+import { hasKeywordMatch, CONTEXT_WINDOW } from '../../core/context.js';
+import { candidateSpans, digitCount } from '../../core/digit-runs.js';
 import { registerRecognizer } from '../../registry/registry.js';
-import { REGEX, REGEX_SOURCE, CONTEXT_KEYWORDS, NEGATIVE_CONTEXT, DOCUMENTATION_CONTEXT, INVALID_FALLBACK_CONTEXT, CONTEXT_REQUIRED, PLACEHOLDERS, PAN_HOLDERS } from './patterns.js';
-import { candidateSpans } from '../../core/digit-runs.js';
+import { REGEX, REGEX_SOURCE, AADHAAR_CORE_SOURCE, CONTEXT_KEYWORDS, NEGATIVE_CONTEXT, DOCUMENTATION_CONTEXT, INVALID_FALLBACK_CONTEXT, CONTEXT_REQUIRED, PLACEHOLDERS, PAN_HOLDERS } from './patterns.js';
 import { VALIDATORS, canonicalize, luhnValidDigits } from './validators.js';
 
 const INDIA_SPECS = [
@@ -37,7 +37,7 @@ const CHECKSUM = new Set(['aadhaar', 'gstin']);
 const BUSINESS = new Set(['gstin', 'iec', 'cin', 'llpin', 'tan']);
 const REQUIRES_AT = new Set(['upi', 'abha_address']);
 
-const AADHAAR_FULL = new RegExp(`^(?:${REGEX_SOURCE.aadhaar})$`);
+const AADHAAR_FULL = new RegExp(`^(?:${AADHAAR_CORE_SOURCE})$`);
 const CARD_FULL = /^(?:(?<![A-Za-z0-9])(?<![0-9][ -])[0-9](?:[ -]?[0-9]){12,18}(?![A-Za-z0-9])(?![ -]?[0-9]))$/;
 
 // Digit-run identifiers whose regex deliberately over-matches the whole
@@ -54,6 +54,18 @@ function narrowFixedLength(raw, match, digitLengths, longestFirst, validate) {
   return null;
 }
 
+// Bank context names the run: `bank account 9876543210 1234` is one bank
+// account, not a mobile plus a glued number. When bank context is present
+// and the run holds more digits than the phone, mobile/mobile91 decline so
+// the (later-priority) bank recognizer can claim the run whole. A run that
+// is exactly the phone's length cannot be split, so mobile keeps it (the
+// pinned cross-class behaviour, e.g. `Savings 9876543210 ...`).
+function bankContextPresent(match) {
+  const windowStart = Math.max(0, match.start - CONTEXT_WINDOW);
+  const windowEnd = Math.min(match.text.length, match.end + CONTEXT_WINDOW);
+  return hasKeywordMatch(CONTEXT_KEYWORDS.bank, match.text.slice(windowStart, windowEnd));
+}
+
 const NARROW = {
   aadhaar: (raw, match) =>
     narrowFixedLength(raw, match, [12, 12], false, VALIDATORS.aadhaar),
@@ -63,10 +75,18 @@ const NARROW = {
     narrowFixedLength(raw, match, [14, 16], true, VALIDATORS.abha),
   // Bare mobiles have no validator hook; the shape (10 digits, [6-9]
   // start) is pinned by the regex and the count by the narrow range.
-  mobile: (raw, match) => narrowFixedLength(raw, match, [10, 10], false, () => true),
+  mobile: (raw, match) => {
+    if (bankContextPresent(match) && digitCount(raw, 0, raw.length) > 10) return null;
+    return narrowFixedLength(raw, match, [10, 10], false, () => true);
+  },
 };
 
 function narrowMobile91(raw, match) {
+  if (bankContextPresent(match)) {
+    const prefix = raw.match(/^\+91(?:-|\s)?/);
+    const prefixEnd = prefix ? prefix[0].length : 0;
+    if (digitCount(raw, prefixEnd, raw.length) > 10) return null;
+  }
   // The +91 prefix is part of the match; the 10 mobile digits after it are
   // found inside the run (exactly one candidate has that count).
   const prefix = raw.match(/^\+91(?:-|\s)?/);

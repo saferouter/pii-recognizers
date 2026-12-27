@@ -106,6 +106,11 @@ export const NEGATIVE_CONTEXT = Object.freeze({
   abha: ['batch', 'batch identifier', 'lot', 'reference', 'tracking'],
 });
 
+// Aadhaar without the glued-number tail: the bank fallback check below
+// must recognise exactly the 12-digit shape, not any longer run the
+// detection pattern consumes.
+export const AADHAAR_CORE_SOURCE = '[2-9][0-9]{3}(?:-|\\s)?[0-9]{4}(?:-|\\s)?[0-9]{4}';
+
 export const CONTEXT_REQUIRED = Object.freeze([
   'din', 'iec', 'utr', 'landline', 'pincode', 'name', 'address',
 ]);

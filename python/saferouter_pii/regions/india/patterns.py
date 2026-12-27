@@ -379,6 +379,14 @@ CONTEXT_REQUIRED = frozenset(
     ("din", "iec", "utr", "landline", "pincode", "name", "address")
 )
 
+# The 12-digit core shape used by the bank fallback check in recognizers.py
+# (no glued-number tail): it must recognise exactly the Aadhaar shape, not
+# any longer run the detection pattern consumes.
+AADHAAR_CORE = re.compile(
+    r"[2-9][0-9]{3}(?:-|" + _WS + r")?"
+    r"[0-9]{4}(?:-|" + _WS + r")?[0-9]{4}"
+)
+
 PLACEHOLDERS = {
     "email": "<EMAIL_ADDRESS>",
     "creditcard": "<CREDIT_CARD>",
