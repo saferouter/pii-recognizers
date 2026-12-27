@@ -304,16 +304,32 @@ class GluedNumberTest(unittest.TestCase):
             [("credit_card", "4111 1111 1111 1111")],
         )
 
-    def test_bank_context_keeps_mobile_narrow_from_splitting_an_account_run(self):
-        # `9876543210 1234` is one bank-shaped run: mobile and mobile91
-        # decline it when bank context names it, restoring the
-        # pre-run-detection claim order (the NANP-shape claim over the first
-        # 10 digits predates the digit-run change, so bank still cannot
-        # claim the whole run under the global scope — documented
-        # limitation).
+    def test_bank_context_keeps_phone_narrows_from_splitting_an_account_run(self):
+        # `9876543210 1234` is one bank-shaped run: mobile, mobile91 and
+        # the NANP phone shape decline it when bank context names it AND
+        # the run holds more digits than the phone, so the bank
+        # recognizer claims the run whole under the default scope and the
+        # India scope alike (the NANP claim over the first 10 digits used
+        # to pre-empt it under the default scope). Under the US scope no
+        # bank recognizer can match the spaced run, so nothing claims —
+        # the context still rules out a phone.
         found = sp.detect("bank account 9876543210 1234")
-        self.assertFalse(
-            any(m["class"] in ("mobile", "mobile91") for m in found)
+        self.assertEqual(
+            [(m["class"], m["text"]) for m in found],
+            [("bank", "9876543210 1234")],
+        )
+        self.assertEqual(
+            [
+                (m["class"], m["text"])
+                for m in sp.detect(
+                    "bank account 9876543210 1234", countries=["IN"]
+                )
+            ],
+            [("bank", "9876543210 1234")],
+        )
+        self.assertEqual(
+            sp.detect("bank account 9876543210 1234", countries=["US"]),
+            [],
         )
         # A run that is exactly the phone's length cannot be split: mobile
         # keeps it, as pinned by the cross-class claiming tests.
@@ -321,10 +337,16 @@ class GluedNumberTest(unittest.TestCase):
             [(m["class"], m["text"]) for m in sp.detect("bank account 9876543210")],
             [("mobile", "9876543210")],
         )
-        # Mobile detection away from bank context is unchanged.
+        # Phone detection away from bank context is unchanged.
         self.assertEqual(
             [(m["class"], m["text"]) for m in sp.detect("call 9876543210 123")],
             [("mobile", "9876543210")],
+        )
+        # The NANP recognizer keeps the pinned glued-pair behaviour: both
+        # numbers of `call 9876543210 9876543210` stay detected.
+        self.assertEqual(
+            [m["text"] for m in sp.detect("call 9876543210 9876543210")],
+            ["9876543210", "9876543210"],
         )
 
     def test_first_number_of_a_glued_run_wins_and_the_rest_stays_detected(self):

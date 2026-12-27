@@ -277,25 +277,40 @@ test('a card behind a short preceding number is not missed', () => {
   );
 });
 
-test('bank context keeps mobile narrow from splitting an account run', () => {
-  // `9876543210 1234` is one bank-shaped run: mobile and mobile91 decline
-  // it when bank context names it AND the run holds more digits than the
-  // phone, restoring the pre-run-detection claim order (the NANP-shape
-  // claim over the first 10 digits predates the digit-run change, so bank
-  // still cannot claim the whole run under the global scope — documented
-  // limitation).
+test('bank context keeps phone narrows from splitting an account run', () => {
+  // `9876543210 1234` is one bank-shaped run: mobile, mobile91 and the
+  // NANP phone shape decline it when bank context names it AND the run
+  // holds more digits than the phone, so the bank recognizer claims the
+  // run whole under the default scope and the India scope alike (the
+  // NANP claim over the first 10 digits used to pre-empt it under the
+  // default scope). Under the US scope no bank recognizer can match the
+  // spaced run, so nothing claims — the context still rules out a phone.
   const found = SR.detect('bank account 9876543210 1234');
-  assert.ok(!found.some((m) => m.class === 'mobile' || m.class === 'mobile91'));
+  assert.deepEqual(found.map((m) => [m.class, m.text]), [['bank', '9876543210 1234']]);
+  assert.deepEqual(
+    SR.detect('bank account 9876543210 1234', { countries: ['IN'] }).map((m) => [m.class, m.text]),
+    [['bank', '9876543210 1234']]
+  );
+  assert.deepEqual(
+    SR.detect('bank account 9876543210 1234', { countries: ['US'] }),
+    []
+  );
   // A run that is exactly the phone's length cannot be split: mobile
   // keeps it, as pinned by the cross-class claiming tests.
   assert.deepEqual(
     SR.detect('bank account 9876543210').map((m) => [m.class, m.text]),
     [['mobile', '9876543210']]
   );
-  // Mobile detection away from bank context is unchanged.
+  // Phone detection away from bank context is unchanged.
   assert.deepEqual(
     SR.detect('call 9876543210 123').map((m) => [m.class, m.text]),
     [['mobile', '9876543210']]
+  );
+  // The NANP recognizer keeps the pinned glued-pair behaviour: both
+  // numbers of `call 9876543210 9876543210` stay detected.
+  assert.deepEqual(
+    SR.detect('call 9876543210 9876543210').map((m) => m.text),
+    ['9876543210', '9876543210']
   );
 });
 test('the first number of a glued run wins and the rest stays detected', () => {

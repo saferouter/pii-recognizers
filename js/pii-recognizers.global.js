@@ -1596,6 +1596,27 @@
     if (raw.startsWith("+1") || hasKeywordMatch(PHONE_KEYWORDS, window)) return "strong";
     return "weak";
   }
+  var BANK_CONTEXT = [
+    "account",
+    "a/c",
+    "acct",
+    "savings",
+    "neft",
+    "imps",
+    "rtgs",
+    "ifsc",
+    "micr",
+    "bank",
+    "branch",
+    "beneficiary",
+    "deposit"
+  ];
+  function narrowUsPhone(raw, match) {
+    if (hasKeywordMatch(BANK_CONTEXT, match.window) && digitCount(match.run, 0, match.run.length) > 10) {
+      return null;
+    }
+    return { start: match.start, end: match.end };
+  }
   registerRecognizer({
     id: "ssn",
     entityType: "US_SSN",
@@ -1725,7 +1746,8 @@
     negativeExempt: (raw) => String(raw).startsWith("+1"),
     validator: usPhoneValid,
     canonicalizer: usPhoneDigits,
-    strengthFn: usPhoneStrength
+    strengthFn: usPhoneStrength,
+    narrow: narrowUsPhone
   });
 
   // js/regions/singapore/recognizers.js

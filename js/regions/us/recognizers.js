@@ -1,6 +1,7 @@
 // United States identifier recognizers.
 
 import { hasKeywordMatch } from '../../core/context.js';
+import { digitCount } from '../../core/digit-runs.js';
 import { asciiDigits } from '../../core/normalization.js';
 import { registerRecognizer } from '../../registry/registry.js';
 
@@ -103,6 +104,33 @@ const NEGATIVE = ['order', 'tracking', 'reference', 'timestamp', 'sku', 'batch',
 function usPhoneStrength(raw, window) {
   if (raw.startsWith('+1') || hasKeywordMatch(PHONE_KEYWORDS, window)) return 'strong';
   return 'weak';
+}
+
+// Bank context names the run (the same rule the Indian mobile and
+// mobile91 narrows apply, regions/india): `bank account 9876543210 1234`
+// is one bank account, not a NANP phone plus a glued number. The
+// keywords are the Indian bank context list the mobile narrows consult
+// (regions/india/patterns.js), duplicated because no region imports
+// another's patterns, so the NANP claim and the mobile claims decline
+// together and the (later-priority) bank recognizer can claim the run
+// whole.
+const BANK_CONTEXT = [
+  'account', 'a/c', 'acct', 'savings', 'neft', 'imps', 'rtgs', 'ifsc',
+  'micr', 'bank', 'branch', 'beneficiary', 'deposit',
+];
+
+// The NANP regex is not run-maximal — it matches the 10-digit phone
+// inside a longer digit run — so the decline check reads the enclosing
+// run from the match context, not the match. When bank context is
+// present and the run holds more digits than the phone, decline so the
+// (later-priority) bank recognizers can claim the run whole. A run that
+// is exactly the phone's length cannot be split, so the phone keeps it.
+function narrowUsPhone(raw, match) {
+  if (hasKeywordMatch(BANK_CONTEXT, match.window)
+      && digitCount(match.run, 0, match.run.length) > 10) {
+    return null;
+  }
+  return { start: match.start, end: match.end };
 }
 
 registerRecognizer({
@@ -242,4 +270,5 @@ registerRecognizer({
   validator: usPhoneValid,
   canonicalizer: usPhoneDigits,
   strengthFn: usPhoneStrength,
+  narrow: narrowUsPhone,
 });
