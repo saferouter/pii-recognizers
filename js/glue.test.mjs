@@ -250,6 +250,33 @@ test('a card is detected after a preceding number', () => {
   assert.equal(SR.redact(text).includes('<CREDIT_CARD>'), true);
 });
 
+test('a card behind a short preceding number is not missed', () => {
+  // The run holds 17 digits: the whole run fails Luhn, and short runs
+  // used to consider only prefixes from position 0 — the card starts at
+  // a group boundary, so it was missed (or the run went to a weak bank
+  // claim). A lone-digit leading group cannot begin a card, so card-sized
+  // group-aligned spans may now start after it, earliest start then
+  // shortest.
+  for (const [text, match, redacted] of [
+    ['2 4111 1111 1111 1111', '4111 1111 1111 1111', '2 <CREDIT_CARD>'],
+    ['card 2 4111 1111 1111 1111', '4111 1111 1111 1111', 'card 2 <CREDIT_CARD>'],
+  ]) {
+    const found = SR.detect(text);
+    assert.deepEqual(found.map((m) => [m.class, m.text]), [['credit_card', match]], text);
+    assert.equal(found[0].canonical, '4111111111111111', text);
+    assert.equal(SR.redact(text), redacted, text);
+  }
+  // Checksum beats shape: the Luhn-valid group-aligned span wins over the
+  // bank-context run (same precedent as Aadhaar over sg_phone). The
+  // long-run control `ref 9876543210123456 4111 1111 1111 1111` and the
+  // whole-19-digit-run control `card 4111 1111 1111 1111 003` are pinned
+  // above and unchanged.
+  assert.deepEqual(
+    SR.detect('bank account 2 4111 1111 1111 1111').map((m) => [m.class, m.text]),
+    [['credit_card', '4111 1111 1111 1111']]
+  );
+});
+
 test('bank context keeps mobile narrow from splitting an account run', () => {
   // `9876543210 1234` is one bank-shaped run: mobile and mobile91 decline
   // it when bank context names it AND the run holds more digits than the

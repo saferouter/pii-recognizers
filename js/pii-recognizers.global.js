@@ -247,36 +247,28 @@
     if (totalDigits >= CARD_MIN_DIGITS && totalDigits <= CARD_MAX_DIGITS && luhnValid(raw)) {
       return { start: match.start, end: match.end };
     }
-    if (totalDigits > CARD_MAX_DIGITS) {
-      const starts = [0];
-      const ends = [];
-      for (const boundary of runBoundaries(raw)) {
-        if (boundary !== 0 && boundary !== raw.length) {
-          starts.push(boundary + 1);
-          ends.push(boundary);
-        }
-      }
-      ends.push(raw.length);
-      ends.sort((a, b) => a - b);
-      let firstEnd = 0;
-      for (let s = 0; s < starts.length; s += 1) {
-        while (firstEnd < ends.length && ends[firstEnd] <= starts[s]) firstEnd += 1;
-        for (let e = firstEnd; e < ends.length; e += 1) {
-          const count = digitCount(raw, starts[s], ends[e]);
-          if (count > CARD_MAX_DIGITS) break;
-          if (count < CARD_MIN_DIGITS) continue;
-          const text = match.text.slice(match.start + starts[s], match.start + ends[e]);
-          if (luhnValid(text)) {
-            return { start: match.start + starts[s], end: match.start + ends[e] };
-          }
-        }
-      }
-      return null;
+    const boundaries = runBoundaries(raw);
+    const starts = [0];
+    const ends = [];
+    const midRun = totalDigits > CARD_MAX_DIGITS || boundaries[1] === 1;
+    for (const boundary of boundaries) {
+      if (boundary === 0 || boundary === raw.length) continue;
+      if (midRun) starts.push(boundary + 1);
+      ends.push(boundary);
     }
-    for (const [from, to] of candidateSpans(raw, 0, CARD_MIN_DIGITS, CARD_MAX_DIGITS)) {
-      const text = match.text.slice(match.start + from, match.start + to);
-      if (luhnValid(text)) {
-        return { start: match.start + from, end: match.start + to };
+    ends.push(raw.length);
+    ends.sort((a, b) => a - b);
+    let firstEnd = 0;
+    for (let s = 0; s < starts.length; s += 1) {
+      while (firstEnd < ends.length && ends[firstEnd] <= starts[s]) firstEnd += 1;
+      for (let e = firstEnd; e < ends.length; e += 1) {
+        const count = digitCount(raw, starts[s], ends[e]);
+        if (count > CARD_MAX_DIGITS) break;
+        if (count < CARD_MIN_DIGITS) continue;
+        const text = match.text.slice(match.start + starts[s], match.start + ends[e]);
+        if (luhnValid(text)) {
+          return { start: match.start + starts[s], end: match.start + ends[e] };
+        }
       }
     }
     return null;
