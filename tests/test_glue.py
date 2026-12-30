@@ -304,6 +304,34 @@ class GluedNumberTest(unittest.TestCase):
             [("credit_card", "4111 1111 1111 1111")],
         )
 
+    def test_rows_of_four_digit_table_cells_are_not_payment_cards(self):
+        # Ten 4-digit cells are a 40-digit run, and every card-sized
+        # 4-4-4-4 window passes Luhn about one time in ten: before the table
+        # guard, ~50% of such rows reported a card.
+        for text in (
+            "0204 0165 5431 6349 9100 1124 4958 5483 5961 7834",
+            "9549 5468 6672 6569 6234 1612 9290 7674 4570 7256",
+            "9999 1234 4111 1111 1111 1111 2027 5678",
+            "0204-0165-5431-6349-9100-1124-4958-5483-5961-7834",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(
+                    any(m["class"] == "credit_card" for m in sp.detect(text))
+                )
+        # Card context still resolves an ambiguous uniform row.
+        labelled = sp.detect("card 4111 1111 1111 1111 2027")
+        self.assertEqual(
+            [(m["class"], m["text"]) for m in labelled],
+            [("credit_card", "4111 1111 1111 1111")],
+        )
+        # A short glued CVV is a nested span, not a sliding table window: no
+        # label is needed to disambiguate it.
+        cvv = sp.detect("4111 1111 1111 1111 123")
+        self.assertEqual(
+            [(m["class"], m["text"]) for m in cvv],
+            [("credit_card", "4111 1111 1111 1111")],
+        )
+
     def test_bank_context_keeps_phone_narrows_from_splitting_an_account_run(self):
         # `9876543210 1234` is one bank-shaped run: mobile, mobile91 and
         # the NANP phone shape decline it when bank context names it AND

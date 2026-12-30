@@ -78,5 +78,13 @@ export function makeCorpora(seed = DEFAULT_SEED) {
       Array.from({ length: 64 }, () => '0123456789abcdef'[int(16)]).join(''),
 
     base64: () => Buffer.from(Array.from({ length: 48 }, () => int(256))).toString('base64'),
+
+    // A row of ten 4-digit numeric table cells: one 40-digit run of uniform
+    // groups, with many 4-4-4-4 windows that can pass Luhn (~50% of rows).
+    numericTable: (() => {
+      const tableRand = mulberry32((seed ^ 0x5bd1e995) >>> 0);
+      const cell = () => String(Math.floor(tableRand() * 10000)).padStart(4, '0');
+      return () => Array.from({ length: 10 }, cell).join(' ');
+    })(),
   };
 }

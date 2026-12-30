@@ -1,3 +1,4 @@
+import { CONTEXT_WINDOW, hasKeywordMatch } from '../core/context.js';
 import { asciiDigits } from '../core/normalization.js';
 import { digitCount, runBoundaries } from '../core/digit-runs.js';
 import { registerRecognizer } from '../registry/registry.js';
@@ -41,8 +42,45 @@ export function luhnValid(value) {
 //      ruled position 0 out. Other short runs (the legacy 2-4-4-4-2
 //      ABHA form, batch references) keep prefix-only candidates, so a
 //      coincidental Luhn span cannot surface inside them.
+//
+// A long numeric table row is the other edge of the same coin: ten 4-digit
+// cells separated by spaces are one 40-digit run, and every 4-cell window
+// (4-4-4-4) passes Luhn about one time in ten — so ~50% of such rows used
+// to report a payment card. Candidates must therefore also have a card
+// layout (ungrouped, 4-4-4-4 with an optional short final group, or the
+// 4-6-4 / 4-6-5 Amex/Diners shapes). A run of five or more equal-sized
+// groups is treated as table-like, and a candidate that partially overlaps
+// another card-layout candidate is ambiguous; either needs nearby card
+// context (`card`, `visa`, ...) to be accepted. Nested candidates (a card
+// plus a short glued CVV/expiry) are not ambiguous, and the pinned cases
+// with a distinct neighbouring number stay unambiguous.
 const CARD_MIN_DIGITS = 13;
 const CARD_MAX_DIGITS = 19;
+const CARD_CONTEXT_KEYWORDS = Object.freeze([
+  'card', 'credit card', 'debit card', 'creditcard',
+  'visa', 'mastercard', 'amex', 'american express',
+  'discover', 'rupay', 'diners', 'jcb', 'maestro', 'unionpay',
+]);
+
+// Whether a candidate span is formatted like a card number rather than a
+// slice out of a generic digit run: ungrouped, grouped in fours with an
+// optional final group of 1-4 digits, or the 4-6-4 / 4-6-5 card shapes.
+function hasCardLayout(text) {
+  const groups = text.split(/[ -]/);
+  if (groups.length === 1) return true;
+  if (groups.length === 3 && groups[0].length === 4 && groups[1].length === 6
+      && (groups[2].length === 4 || groups[2].length === 5)) {
+    return true;
+  }
+  const last = groups[groups.length - 1].length;
+  return last >= 1 && last <= 4 && groups.slice(0, -1).every((g) => g.length === 4);
+}
+
+function hasCardContext(match, candidate) {
+  const start = Math.max(0, match.start + candidate.start - CONTEXT_WINDOW);
+  const end = Math.min(match.text.length, match.start + candidate.end + CONTEXT_WINDOW);
+  return hasKeywordMatch(CARD_CONTEXT_KEYWORDS, match.text.slice(start, end));
+}
 
 function narrowCard(raw, match) {
   const totalDigits = digitCount(raw, 0, raw.length);
@@ -65,6 +103,10 @@ function narrowCard(raw, match) {
   }
   ends.push(raw.length);
   ends.sort((a, b) => a - b);
+  const groups = raw.split(/[ -]/);
+  const uniformRun = groups.length >= 5
+    && groups.every((group) => group.length === groups[0].length);
+  const candidates = [];
   // Both arrays ascend: one forward pointer per outer step keeps the
   // scan linear in the run length.
   let firstEnd = 0;
@@ -74,10 +116,35 @@ function narrowCard(raw, match) {
       const count = digitCount(raw, starts[s], ends[e]);
       if (count > CARD_MAX_DIGITS) break;
       if (count < CARD_MIN_DIGITS) continue;
-      const text = match.text.slice(match.start + starts[s], match.start + ends[e]);
-      if (luhnValid(text)) {
-        return { start: match.start + starts[s], end: match.start + ends[e] };
+      const text = raw.slice(starts[s], ends[e]);
+      if (!hasCardLayout(text)) continue;
+      candidates.push({
+        start: starts[s],
+        end: ends[e],
+        text,
+        ambiguous: uniformRun,
+      });
+    }
+  }
+  // Partial overlaps are sliding windows through the same table-like run;
+  // containment (a card plus a glued CVV/expiry) is not ambiguous.
+  for (let i = 0; i < candidates.length; i += 1) {
+    for (let j = i + 1; j < candidates.length; j += 1) {
+      if (candidates[j].start >= candidates[i].end) break;
+      if (candidates[j].start > candidates[i].start
+          && candidates[j].end > candidates[i].end) {
+        candidates[i].ambiguous = true;
+        candidates[j].ambiguous = true;
       }
+    }
+  }
+  for (const candidate of candidates) {
+    if (candidate.ambiguous && !hasCardContext(match, candidate)) continue;
+    if (luhnValid(candidate.text)) {
+      return {
+        start: match.start + candidate.start,
+        end: match.start + candidate.end,
+      };
     }
   }
   return null;

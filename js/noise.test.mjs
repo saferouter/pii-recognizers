@@ -67,6 +67,15 @@ test('check digits are the filter for card, Aadhaar and GSTIN shapes', () => {
   assert.ok(gstin > 0.01 && gstin < 0.06, `the mod-36 check passes ~1/36, got ${gstin}`);
 });
 
+test('a numeric table row is not a payment card', () => {
+  const table = measure(corpora.numericTable);
+  assert.equal(
+    table.any.credit_card || 0,
+    0,
+    '4-4-4-4 windows inside a uniform 4-digit table row are not cards'
+  );
+});
+
 test('PAN has no check digit: the shape matches all, context vouches a minority', () => {
   const r = measure(corpora.panShape);
   assert.equal(r.any.pan, 1);

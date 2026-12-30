@@ -1,5 +1,6 @@
 import re
 
+from ..core.context import CONTEXT_WINDOW, has_keyword_match
 from ..core.digit_runs import digit_count, run_boundaries
 from ..core.normalization import ascii_digits
 from ..registry import RecognizerSpec, register_recognizer
@@ -29,8 +30,25 @@ from ..registry import RecognizerSpec, register_recognizer
 #      ruled position 0 out. Other short runs (the legacy 2-4-4-4-2
 #      ABHA form, batch references) keep prefix-only candidates, so a
 #      coincidental Luhn span cannot surface inside them.
+#
+# A long numeric table row is the other edge of the same coin: ten 4-digit
+# cells separated by spaces are one 40-digit run, and every 4-cell window
+# (4-4-4-4) passes Luhn about one time in ten — so ~50% of such rows used
+# to report a payment card. Candidates must therefore also have a card
+# layout (ungrouped, 4-4-4-4 with an optional short final group, or the
+# 4-6-4 / 4-6-5 Amex/Diners shapes). A run of five or more equal-sized
+# groups is treated as table-like, and a candidate that partially overlaps
+# another card-layout candidate is ambiguous; either needs nearby card
+# context (``card``, ``visa``, ...) to be accepted. Nested candidates (a
+# card plus a short glued CVV/expiry) are not ambiguous, and the pinned
+# cases with a distinct neighbouring number stay unambiguous.
 _CARD_MIN_DIGITS = 13
 _CARD_MAX_DIGITS = 19
+_CARD_CONTEXT_KEYWORDS = (
+    "card", "credit card", "debit card", "creditcard",
+    "visa", "mastercard", "amex", "american express",
+    "discover", "rupay", "diners", "jcb", "maestro", "unionpay",
+)
 
 _CREDIT_CARD = re.compile(
     r"(?<![A-Za-z0-9])(?<![0-9][ -])[0-9](?:[ -]?[0-9]){12,}"
@@ -51,6 +69,32 @@ def luhn_valid(value):
                 d -= 9
         total += d
     return total % 10 == 0
+
+
+# Whether a candidate span is formatted like a card number rather than a
+# slice out of a generic digit run: ungrouped, grouped in fours with an
+# optional final group of 1-4 digits, or the 4-6-4 / 4-6-5 card shapes.
+def _has_card_layout(text):
+    groups = re.split(r"[ -]", text)
+    if len(groups) == 1:
+        return True
+    if (
+        len(groups) == 3
+        and len(groups[0]) == 4
+        and len(groups[1]) == 6
+        and len(groups[2]) in (4, 5)
+    ):
+        return True
+    last = len(groups[-1])
+    return 1 <= last <= 4 and all(len(group) == 4 for group in groups[:-1])
+
+
+def _has_card_context(match, candidate):
+    start = max(0, match["start"] + candidate["start"] - CONTEXT_WINDOW)
+    end = min(
+        len(match["text"]), match["start"] + candidate["end"] + CONTEXT_WINDOW
+    )
+    return has_keyword_match(_CARD_CONTEXT_KEYWORDS, match["text"][start:end])
 
 
 def _narrow_card(raw, match, options=None):
@@ -77,6 +121,11 @@ def _narrow_card(raw, match, options=None):
         ends.append(boundary)
     ends.append(len(raw))
     ends.sort()
+    groups = re.split(r"[ -]", raw)
+    uniform_run = len(groups) >= 5 and all(
+        len(group) == len(groups[0]) for group in groups
+    )
+    candidates = []
     # Both sequences ascend: one forward pointer per outer step keeps
     # the scan linear in the run length.
     first_end = 0
@@ -90,12 +139,37 @@ def _narrow_card(raw, match, options=None):
                 break
             if count < _CARD_MIN_DIGITS:
                 continue
-            text = match["text"][match["start"] + start : match["start"] + end]
-            if luhn_valid(text):
-                return {
-                    "start": match["start"] + start,
-                    "end": match["start"] + end,
+            text = raw[start:end]
+            if not _has_card_layout(text):
+                continue
+            candidates.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "text": text,
+                    "ambiguous": uniform_run,
                 }
+            )
+    # Partial overlaps are sliding windows through the same table-like
+    # run; containment (a card plus a glued CVV/expiry) is not ambiguous.
+    for i, candidate in enumerate(candidates):
+        for other in candidates[i + 1 :]:
+            if other["start"] >= candidate["end"]:
+                break
+            if (
+                other["start"] > candidate["start"]
+                and other["end"] > candidate["end"]
+            ):
+                candidate["ambiguous"] = True
+                other["ambiguous"] = True
+    for candidate in candidates:
+        if candidate["ambiguous"] and not _has_card_context(match, candidate):
+            continue
+        if luhn_valid(candidate["text"]):
+            return {
+                "start": match["start"] + candidate["start"],
+                "end": match["start"] + candidate["end"],
+            }
     return None
 
 

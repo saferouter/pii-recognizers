@@ -326,10 +326,15 @@ For the fixed-length digit-run recognizers (`credit_card`, `aadhaar`,
 expiry date `12/27`, a CVV, an issue year) no longer hides the identifier:
 the pattern consumes the whole digit run and the recognizer re-finds the
 identifier inside it, so `4111 1111 1111 1111 12/27` reports the card and
-redaction leaves `12/27` in place. Without separator boundaries (a fully
-ungrouped run) the split stays ambiguous and nothing is reported; variable
-length accounts (`bank`, `us_bank_account`, `sg_bank_account`) stay
-deliberately greedy. The `iban` pattern matches exactly the country's own
+redaction leaves `12/27` in place. Card candidates also need a plausible card
+layout (ungrouped, groups of four with an optional short final group, or the
+4-6-4 / 4-6-5 Amex/Diners shapes); inside a long uniform table row (five or
+more equal-sized digit groups) or when candidate windows partially overlap,
+nearby card context (`card`, `visa`, ...) is required to disambiguate a real
+card from a numeric table. Without separator boundaries (a fully ungrouped
+run) the split stays ambiguous and nothing is reported; variable length
+accounts (`bank`, `us_bank_account`, `sg_bank_account`) stay deliberately
+greedy. The `iban` pattern matches exactly the country's own
 length, so a following word (`BE68539007547034 from John`) cannot be
 absorbed into a longer invalid candidate, and `upi`/`abha_address` are not
 reported for the front of a dotted hostname (`john@gmail.com`).

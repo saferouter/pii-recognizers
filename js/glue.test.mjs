@@ -277,6 +277,36 @@ test('a card behind a short preceding number is not missed', () => {
   );
 });
 
+test('rows of four-digit table cells are not payment cards', () => {
+  // Ten 4-digit cells are a 40-digit run, and every card-sized 4-4-4-4
+  // window passes Luhn about one time in ten: before the table guard,
+  // ~50% of such rows reported a card.
+  for (const text of [
+    '0204 0165 5431 6349 9100 1124 4958 5483 5961 7834',
+    '9549 5468 6672 6569 6234 1612 9290 7674 4570 7256',
+    '9999 1234 4111 1111 1111 1111 2027 5678',
+    '0204-0165-5431-6349-9100-1124-4958-5483-5961-7834',
+  ]) {
+    assert.ok(
+      !SR.detect(text).some((m) => m.class === 'credit_card'),
+      text
+    );
+  }
+  // Card context still resolves an ambiguous uniform row.
+  const labelled = SR.detect('card 4111 1111 1111 1111 2027');
+  assert.deepEqual(
+    labelled.map((m) => [m.class, m.text]),
+    [['credit_card', '4111 1111 1111 1111']]
+  );
+  // A short glued CVV is a nested span, not a sliding table window: no
+  // label is needed to disambiguate it.
+  const cvv = SR.detect('4111 1111 1111 1111 123');
+  assert.deepEqual(
+    cvv.map((m) => [m.class, m.text]),
+    [['credit_card', '4111 1111 1111 1111']]
+  );
+});
+
 test('bank context keeps phone narrows from splitting an account run', () => {
   // `9876543210 1234` is one bank-shaped run: mobile, mobile91 and the
   // NANP phone shape decline it when bank context names it AND the run
