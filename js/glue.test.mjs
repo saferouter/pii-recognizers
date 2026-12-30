@@ -326,6 +326,10 @@ test('a real card beside other numbers is found without the word card', () => {
     // position: two cards plus a date.
     ['4111 1111 1111 1111 5500 0000 0000 0004 2027', '4111 1111 1111 1111'],
     ['2027 4111 1111 1111 1111 5500 0000 0000 0004', '4111 1111 1111 1111'],
+    // an expiry glued to the card reads as a date too — month-first
+    // MMYY, alone or at a tiled run's edge;
+    ['4111 1111 1111 1111 1228', '4111 1111 1111 1111'],
+    ['4111 1111 1111 1111 5500 0000 0000 0004 1228', '4111 1111 1111 1111'],
     // a short reference chip in front — chip-created starts are held to
     // a full 16-digit 4-4-4-4 card so the ABHA family keeps its spans.
     ['12 4111 1111 1111 1111', '4111 1111 1111 1111'],
@@ -342,10 +346,12 @@ test('a real card beside other numbers is found without the word card', () => {
     !SR.detect('9999 1234 4111 1111 1111 1111').some((m) => m.class === 'credit_card'),
     'a card-like window behind two junk cells is not vouched by its prefix alone'
   );
-  // The leftover group must read like a year: that is the evidence it is
-  // a date, not another cell of the row. A random 4-digit leftover would
-  // otherwise make five uniform cells read as a card whenever one window
-  // passes Luhn (measured ~5% of such runs before the year shape).
+  // The leftover group must read like a date: that is the evidence it is
+  // a card's year or month-first expiry, not another cell of the row. A
+  // random 4-digit leftover would otherwise make five uniform cells read
+  // as a card whenever one window passes Luhn (measured ~5% of such runs
+  // before the date shape, ~0.5% after — an expiry's month range is the
+  // wider of the two shapes).
   for (const text of [
     '4111 1111 1111 1111 5678',
     '6011 1111 1111 1111 8888',

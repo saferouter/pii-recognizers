@@ -101,9 +101,18 @@ def _has_issuer_prefix(text):
 
 
 # A lone group left over at a run's edge counts as a card's date context
-# only when it reads like a year (19xx/20xx). Any other 4-digit shape is
-# indistinguishable from another cell of a table row.
+# only when it reads like a date: a year (19xx/20xx) or a month-first
+# expiry (MMYY, month 01-12 — ``1228`` is a card's 12/28). Any other
+# 4-digit shape is indistinguishable from another cell of a table row.
 _YEAR_GROUP = re.compile(r"(?:19|20)\d{2}")
+_EXPIRY_GROUP = re.compile(r"(?:0[1-9]|1[0-2])\d{2}")
+
+
+def _is_date_group(group):
+    return (
+        _YEAR_GROUP.fullmatch(group) is not None
+        or _EXPIRY_GROUP.fullmatch(group) is not None
+    )
 
 _CREDIT_CARD = re.compile(
     r"(?<![A-Za-z0-9])(?<![0-9][ -])[0-9](?:[ -]?[0-9]){12,}"
@@ -242,10 +251,10 @@ def _narrow_card(raw, match, options=None):
     #      written back to back (``4111 ... 5500 ...``), not a table,
     #      whose windows only partially overlap and leave cells over.
     #      The tiling is walked from either edge and tolerates exactly
-    #      one year-shaped group left over at the far edge (``...
+    #      one date-shaped group left over at the far edge (``...
     #      0004 2027`` / ``2027 4111 ... 0004``);
     #   b. the candidate is anchored at the run's first or last group
-    #      with exactly one year-shaped group left over and a known
+    #      with exactly one date-shaped group left over and a known
     #      issuer prefix (a year glued to a real card: ``2026 4111
     #      1111 1111 1111``).
     tiled = set()
@@ -296,7 +305,7 @@ def _narrow_card(raw, match, options=None):
             at == len(raw)
             or (
                 groups_after(at) == 1
-                and _YEAR_GROUP.fullmatch(group_at(at)) is not None
+                and _is_date_group(group_at(at))
             )
         )
     ):
@@ -314,7 +323,7 @@ def _narrow_card(raw, match, options=None):
             back == 0
             or (
                 groups_before(back) == 1
-                and _YEAR_GROUP.fullmatch(group_before(back)) is not None
+                and _is_date_group(group_before(back))
             )
         )
     ):
@@ -338,7 +347,7 @@ def _narrow_card(raw, match, options=None):
                     )
                     anchored = (
                         _has_issuer_prefix(candidate["text"])
-                        and _YEAR_GROUP.fullmatch(edge) is not None
+                        and _is_date_group(edge)
                     )
             in_tiling = (
                 forward_ok and candidate["start"] in tiled

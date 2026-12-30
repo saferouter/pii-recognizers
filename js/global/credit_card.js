@@ -55,11 +55,11 @@ export function luhnValid(value) {
 // own structure carries the card's identity: a candidate whose leading
 // digits are a known issuer number (IIN) is accepted without context when
 // the run is a row of cards, not a table — walked from either edge, the
-// known-IIN Luhn candidates tile it with at most one year-shaped group
+// known-IIN Luhn candidates tile it with at most one date-shaped group
 // left over at the far edge (cards written back to back, with or without
 // a year glued on) — or when the candidate is anchored at the run's edge
-// with a known issuer prefix and exactly one year-shaped group left over
-// (a year glued to a real card: `2026 4111 1111 1111 1111`). The year
+// with a known issuer prefix and exactly one date-shaped group left over
+// (a year glued to a real card: `2026 4111 1111 1111 1111`). The date
 // shape is what separates a glued date from another table cell; without
 // it, every five-cell run holding one Luhn-valid window would read as a
 // card. Nested candidates (a card plus a short glued CVV/expiry) are not
@@ -102,9 +102,12 @@ function hasIssuerPrefix(text) {
 }
 
 // A lone group left over at a run's edge counts as a card's date context
-// only when it reads like a year (19xx/20xx). Any other 4-digit shape is
-// indistinguishable from another cell of a table row.
+// only when it reads like a date: a year (19xx/20xx) or a month-first
+// expiry (MMYY, month 01-12 — `1228` is a card's 12/28). Any other
+// 4-digit shape is indistinguishable from another cell of a table row.
 const YEAR_GROUP = /^(?:19|20)\d{2}$/;
+const EXPIRY_GROUP = /^(?:0[1-9]|1[0-2])\d{2}$/;
+const isDateGroup = (group) => YEAR_GROUP.test(group) || EXPIRY_GROUP.test(group);
 
 // Whether a candidate span is formatted like a card number rather than a
 // slice out of a generic digit run: ungrouped, grouped in fours with an
@@ -200,10 +203,10 @@ function narrowCard(raw, match) {
   //   a. the run tiles into known-IIN Luhn card candidates — cards written
   //      back to back (`4111 ... 5500 ...`), not a table, whose windows
   //      only partially overlap and leave cells over. The tiling is walked
-  //      from either edge and tolerates exactly one year-shaped group left
+  //      from either edge and tolerates exactly one date-shaped group left
   //      over at the far edge (`... 0004 2027` / `2027 4111 ... 0004`);
   //   b. the candidate is anchored at the run's first or last group with
-  //      exactly one year-shaped group left over and a known issuer prefix
+  //      exactly one date-shaped group left over and a known issuer prefix
   //      (a year glued to a real card: `2026 4111 1111 1111 1111`).
   const tiled = new Set();
   const tiledBack = new Set();
@@ -244,7 +247,7 @@ function narrowCard(raw, match) {
     }
     if (tiled.size >= 2
         && (at === raw.length
-            || (groupsAfter(at) === 1 && YEAR_GROUP.test(groupAt(at))))) {
+            || (groupsAfter(at) === 1 && isDateGroup(groupAt(at))))) {
       forwardOk = true;
     }
     let back = raw.length;
@@ -256,7 +259,7 @@ function narrowCard(raw, match) {
     }
     if (tiledBack.size >= 2
         && (back === 0
-            || (groupsBefore(back) === 1 && YEAR_GROUP.test(groupBefore(back))))) {
+            || (groupsBefore(back) === 1 && isDateGroup(groupBefore(back))))) {
       backwardOk = true;
     }
   }
@@ -265,7 +268,8 @@ function narrowCard(raw, match) {
       let anchored = false;
       if (candidate.start === 0 || candidate.end === raw.length) {
         const leftover = groups.length - candidate.text.split(/[ -]/).length;
-        // The leftover group must read like a year: that is the evidence
+        // The leftover group must read like a date — a year or a
+        // month-first expiry: that is the evidence
         // it is a date glued to the card, not another cell of the row.
         if (leftover === 0) {
           anchored = hasIssuerPrefix(candidate.text);
@@ -273,7 +277,7 @@ function narrowCard(raw, match) {
           const edge = candidate.start === 0
             ? groups[groups.length - 1]
             : groups[0];
-          anchored = hasIssuerPrefix(candidate.text) && YEAR_GROUP.test(edge);
+          anchored = hasIssuerPrefix(candidate.text) && isDateGroup(edge);
         }
       }
       const inTiling = (forwardOk && tiled.has(candidate.start))

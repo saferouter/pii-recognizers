@@ -318,6 +318,8 @@
     return false;
   }
   var YEAR_GROUP = /^(?:19|20)\d{2}$/;
+  var EXPIRY_GROUP = /^(?:0[1-9]|1[0-2])\d{2}$/;
+  var isDateGroup = (group) => YEAR_GROUP.test(group) || EXPIRY_GROUP.test(group);
   function hasCardLayout(text) {
     const groups = text.split(/[ -]/);
     if (groups.length === 1) return true;
@@ -416,7 +418,7 @@
         tiled.add(at);
         at = tile.end < raw.length ? tile.end + 1 : raw.length;
       }
-      if (tiled.size >= 2 && (at === raw.length || groupsAfter(at) === 1 && YEAR_GROUP.test(groupAt(at)))) {
+      if (tiled.size >= 2 && (at === raw.length || groupsAfter(at) === 1 && isDateGroup(groupAt(at)))) {
         forwardOk = true;
       }
       let back = raw.length;
@@ -426,7 +428,7 @@
         tiledBack.add(tile.start);
         back = tile.start > 0 ? tile.start - 1 : 0;
       }
-      if (tiledBack.size >= 2 && (back === 0 || groupsBefore(back) === 1 && YEAR_GROUP.test(groupBefore(back)))) {
+      if (tiledBack.size >= 2 && (back === 0 || groupsBefore(back) === 1 && isDateGroup(groupBefore(back)))) {
         backwardOk = true;
       }
     }
@@ -439,7 +441,7 @@
             anchored = hasIssuerPrefix(candidate.text);
           } else if (leftover === 1) {
             const edge = candidate.start === 0 ? groups[groups.length - 1] : groups[0];
-            anchored = hasIssuerPrefix(candidate.text) && YEAR_GROUP.test(edge);
+            anchored = hasIssuerPrefix(candidate.text) && isDateGroup(edge);
           }
         }
         const inTiling = forwardOk && tiled.has(candidate.start) || backwardOk && tiledBack.has(candidate.start);
