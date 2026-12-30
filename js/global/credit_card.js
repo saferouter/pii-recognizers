@@ -51,9 +51,14 @@ export function luhnValid(value) {
 // 4-6-4 / 4-6-5 Amex/Diners shapes). A run of five or more equal-sized
 // groups is treated as table-like, and a candidate that partially overlaps
 // another card-layout candidate is ambiguous; either needs nearby card
-// context (`card`, `visa`, ...) to be accepted. Nested candidates (a card
-// plus a short glued CVV/expiry) are not ambiguous, and the pinned cases
-// with a distinct neighbouring number stay unambiguous.
+// context (`card`, `visa`, ...) to be accepted — except where the run's
+// own structure carries the card's identity: a candidate whose leading
+// digits are a known issuer number (IIN) is accepted without context when
+// it is anchored at the run's edge with at most two groups left over (a
+// year or a short reference glued to a real card), or when the whole run
+// tiles into such candidates (cards written back to back). Nested
+// candidates (a card plus a short glued CVV/expiry) are not ambiguous, and
+// the pinned cases with a distinct neighbouring number stay unambiguous.
 const CARD_MIN_DIGITS = 13;
 const CARD_MAX_DIGITS = 19;
 const CARD_CONTEXT_KEYWORDS = Object.freeze([
@@ -61,6 +66,34 @@ const CARD_CONTEXT_KEYWORDS = Object.freeze([
   'visa', 'mastercard', 'amex', 'american express',
   'discover', 'rupay', 'diners', 'jcb', 'maestro', 'unionpay',
 ]);
+
+// Whether the candidate's leading digits name a card issuer (IIN/BIN):
+// Visa, Mastercard, Amex, Diners, Discover, JCB or UnionPay. Maestro and
+// the other regional ranges are deliberately absent — they would sweep
+// most random leading digits back in and reopen the numeric-table noise.
+function hasIssuerPrefix(text) {
+  const d = [];
+  for (let i = 0; i < text.length && d.length < 4; i += 1) {
+    const c = text[i];
+    if (c >= '0' && c <= '9') d.push(c);
+    else break; // the leading group ends at the first separator
+  }
+  if (!d.length) return false;
+  if (d[0] === '4') return true; // Visa
+  const two = Number(d.slice(0, 2).join(''));
+  if (two === 34 || two === 37) return true; // Amex
+  if (two === 36 || two === 38) return true; // Diners Club
+  if (two === 62) return true; // UnionPay
+  if (two === 65) return true; // Discover
+  if (two >= 51 && two <= 55) return true; // Mastercard
+  const three = Number(d.slice(0, 3).join(''));
+  if (three >= 644 && three <= 649) return true; // Discover
+  if (three >= 300 && three <= 305) return true; // Diners Club
+  const four = Number(d.slice(0, 4).join(''));
+  if (four >= 2221 && four <= 2720) return true; // Mastercard
+  if (four >= 3528 && four <= 3589) return true; // JCB
+  return false;
+}
 
 // Whether a candidate span is formatted like a card number rather than a
 // slice out of a generic digit run: ungrouped, grouped in fours with an
@@ -91,11 +124,19 @@ function narrowCard(raw, match) {
   // 2. Every card-sized sub-span between group boundaries, earliest start
   //    first then shortest. Starts sit at 0 or after a separator, ends
   //    immediately before one (or at the run end) — mid-run starts only
-  //    where the run cannot itself be a single card (see above).
+  //    where the run cannot itself be a single card: longer than 19
+  //    digits, or led by a short group no card grouping begins with (a
+  //    lone digit, or the 2-3 digit reference chip `12 4111 1111 1111
+  //    1111`). A chip-created start is held to a full 16-digit 4-4-4-4
+  //    card — the legacy ABHA family (2-4-4-4-2/2-4-4-4) shares that
+  //    leading shape, and its trailing groups belong to the ABHA number,
+  //    not to a 14-digit card slice.
   const boundaries = runBoundaries(raw);
   const starts = [0];
   const ends = [];
-  const midRun = totalDigits > CARD_MAX_DIGITS || boundaries[1] === 1;
+  const leadGroup = boundaries[1] || 0; // position of the first separator = leading group length
+  const chip = leadGroup === 2 || leadGroup === 3;
+  const midRun = totalDigits > CARD_MAX_DIGITS || leadGroup === 1 || chip;
   for (const boundary of boundaries) {
     if (boundary === 0 || boundary === raw.length) continue;
     if (midRun) starts.push(boundary + 1);
@@ -118,6 +159,11 @@ function narrowCard(raw, match) {
       if (count < CARD_MIN_DIGITS) continue;
       const text = raw.slice(starts[s], ends[e]);
       if (!hasCardLayout(text)) continue;
+      if (chip && totalDigits <= CARD_MAX_DIGITS && starts[s] === leadGroup + 1) {
+        const chipGroups = text.split(/[ -]/);
+        if (count !== 16 || chipGroups.length !== 4
+            || chipGroups.some((g) => g.length !== 4)) continue;
+      }
       candidates.push({
         start: starts[s],
         end: ends[e],
@@ -138,8 +184,40 @@ function narrowCard(raw, match) {
       }
     }
   }
+  // Context-free acceptance inside a table-like run, when the run's own
+  // structure carries the card's identity:
+  //   a. the run tiles completely into known-IIN Luhn card candidates —
+  //      cards written back to back (`4111 ... 5500 ...`), not a table,
+  //      whose windows only partially overlap and leave cells over;
+  //   b. the candidate is anchored at the run's first or last group with
+  //      at most one group left over and a known issuer prefix — a year
+  //      or reference glued to a real card (`2026 4111 1111 1111 1111`).
+  //      Two or more leftover groups read as a table row; a uniform
+  //      table's anchored windows leave six or more groups over.
+  const tiled = new Set();
+  {
+    const byStart = new Map();
+    for (const candidate of candidates) {
+      if (!byStart.has(candidate.start)) byStart.set(candidate.start, candidate);
+    }
+    let at = 0;
+    while (byStart.has(at)) {
+      const tile = byStart.get(at);
+      if (!luhnValid(tile.text) || !hasIssuerPrefix(tile.text)) break;
+      tiled.add(at);
+      // A tile ends just before its trailing separator; the next tile
+      // starts just after it.
+      at = tile.end < raw.length ? tile.end + 1 : raw.length;
+    }
+    if (at !== raw.length || tiled.size < 2) tiled.clear();
+  }
   for (const candidate of candidates) {
-    if (candidate.ambiguous && !hasCardContext(match, candidate)) continue;
+    if (candidate.ambiguous && !hasCardContext(match, candidate)) {
+      const anchored = (candidate.start === 0 || candidate.end === raw.length)
+        && groups.length - candidate.text.split(/[ -]/).length <= 1
+        && hasIssuerPrefix(candidate.text);
+      if (!tiled.has(candidate.start) && !anchored) continue;
+    }
     if (luhnValid(candidate.text)) {
       return {
         start: match.start + candidate.start,

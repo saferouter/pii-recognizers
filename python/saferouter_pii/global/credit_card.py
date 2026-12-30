@@ -39,9 +39,15 @@ from ..registry import RecognizerSpec, register_recognizer
 # 4-6-4 / 4-6-5 Amex/Diners shapes). A run of five or more equal-sized
 # groups is treated as table-like, and a candidate that partially overlaps
 # another card-layout candidate is ambiguous; either needs nearby card
-# context (``card``, ``visa``, ...) to be accepted. Nested candidates (a
-# card plus a short glued CVV/expiry) are not ambiguous, and the pinned
-# cases with a distinct neighbouring number stay unambiguous.
+# context (``card``, ``visa``, ...) to be accepted — except where the
+# run's own structure carries the card's identity: a candidate whose
+# leading digits are a known issuer number (IIN) is accepted without
+# context when it is anchored at the run's edge with at most two groups
+# left over (a year or a short reference glued to a real card), or when
+# the whole run tiles into such candidates (cards written back to back).
+# Nested candidates (a card plus a short glued CVV/expiry) are not
+# ambiguous, and the pinned cases with a distinct neighbouring number stay
+# unambiguous.
 _CARD_MIN_DIGITS = 13
 _CARD_MAX_DIGITS = 19
 _CARD_CONTEXT_KEYWORDS = (
@@ -49,6 +55,49 @@ _CARD_CONTEXT_KEYWORDS = (
     "visa", "mastercard", "amex", "american express",
     "discover", "rupay", "diners", "jcb", "maestro", "unionpay",
 )
+
+
+def _has_issuer_prefix(text):
+    """Whether the candidate's leading digits name a card issuer (IIN/BIN).
+
+    Visa, Mastercard, Amex, Diners, Discover, JCB or UnionPay. Maestro and
+    the other regional ranges are deliberately absent — they would sweep
+    most random leading digits back in and reopen the numeric-table noise.
+    """
+    digits = []
+    for ch in text:
+        if len(digits) >= 4:
+            break
+        if ch.isdigit() and ch.isascii():
+            digits.append(ch)
+        else:
+            break  # the leading group ends at the first separator
+    if not digits:
+        return False
+    if digits[0] == "4":
+        return True  # Visa
+    two = int("".join(digits[:2])) if len(digits) >= 2 else int(digits[0])
+    if two in (34, 37):  # Amex
+        return True
+    if two in (36, 38):  # Diners Club
+        return True
+    if two == 62:  # UnionPay
+        return True
+    if two == 65:  # Discover
+        return True
+    if 51 <= two <= 55:  # Mastercard
+        return True
+    three = int("".join(digits[:3])) if len(digits) >= 3 else two
+    if 644 <= three <= 649:  # Discover
+        return True
+    if 300 <= three <= 305:  # Diners Club
+        return True
+    four = int("".join(digits[:4])) if len(digits) >= 4 else three
+    if 2221 <= four <= 2720:  # Mastercard
+        return True
+    if 3528 <= four <= 3589:  # JCB
+        return True
+    return False
 
 _CREDIT_CARD = re.compile(
     r"(?<![A-Za-z0-9])(?<![0-9][ -])[0-9](?:[ -]?[0-9]){12,}"
@@ -108,11 +157,19 @@ def _narrow_card(raw, match, options=None):
     # 2. Every card-sized sub-span between group boundaries, earliest
     #    start first then shortest. Starts sit at 0 or after a separator,
     #    ends immediately before one (or at the run end) — mid-run starts
-    #    only where the run cannot itself be a single card (see above).
+    #    only where the run cannot itself be a single card: longer than 19
+    #    digits, or led by a short group no card grouping begins with (a
+    #    lone digit, or the 2-3 digit reference chip ``12 4111 1111 1111
+    #    1111``). A chip-created start is held to a full 16-digit 4-4-4-4
+    #    card — the legacy ABHA family (2-4-4-4-2/2-4-4-4) shares that
+    #    leading shape, and its trailing groups belong to the ABHA number,
+    #    not to a 14-digit card slice.
     boundaries = run_boundaries(raw)
     starts = [0]
     ends = []
-    mid_run = total_digits > _CARD_MAX_DIGITS or boundaries[1] == 1
+    lead_group = boundaries[1] if len(boundaries) > 1 else 0
+    chip = lead_group in (2, 3)
+    mid_run = total_digits > _CARD_MAX_DIGITS or lead_group == 1 or chip
     for boundary in boundaries:
         if boundary in (0, len(raw)):
             continue
@@ -142,6 +199,16 @@ def _narrow_card(raw, match, options=None):
             text = raw[start:end]
             if not _has_card_layout(text):
                 continue
+            if (
+                chip
+                and total_digits <= _CARD_MAX_DIGITS
+                and start == lead_group + 1
+            ):
+                chip_groups = re.split(r"[ -]", text)
+                if count != 16 or len(chip_groups) != 4 or any(
+                    len(group) != 4 for group in chip_groups
+                ):
+                    continue
             candidates.append(
                 {
                     "start": start,
@@ -162,9 +229,43 @@ def _narrow_card(raw, match, options=None):
             ):
                 candidate["ambiguous"] = True
                 other["ambiguous"] = True
+    # Context-free acceptance inside a table-like run, when the run's own
+    # structure carries the card's identity:
+    #
+    #   a. the run tiles completely into known-IIN Luhn card candidates —
+    #      cards written back to back (``4111 ... 5500 ...``), not a
+    #      table, whose windows only partially overlap and leave cells
+    #      over;
+    #   b. the candidate is anchored at the run's first or last group with
+    #      at most one group left over and a known issuer prefix — a year
+    #      or reference glued to a real card (``2026 4111 1111 1111
+    #      1111``). Two or more leftover groups read as a table row; a
+    #      uniform table's anchored windows leave six or more groups over.
+    tiled = set()
+    by_start = {}
+    for candidate in candidates:
+        by_start.setdefault(candidate["start"], candidate)
+    at = 0
+    while at in by_start:
+        tile = by_start[at]
+        if not luhn_valid(tile["text"]) or not _has_issuer_prefix(tile["text"]):
+            break
+        tiled.add(at)
+        # A tile ends just before its trailing separator; the next tile
+        # starts just after it.
+        at = tile["end"] + 1 if tile["end"] < len(raw) else len(raw)
+    if at != len(raw) or len(tiled) < 2:
+        tiled = set()
     for candidate in candidates:
         if candidate["ambiguous"] and not _has_card_context(match, candidate):
-            continue
+            inside = len(re.split(r"[ -]", candidate["text"]))
+            anchored = (
+                candidate["start"] == 0 or candidate["end"] == len(raw)
+            ) and len(groups) - inside <= 1 and _has_issuer_prefix(
+                candidate["text"]
+            )
+            if candidate["start"] not in tiled and not anchored:
+                continue
         if luhn_valid(candidate["text"]):
             return {
                 "start": match["start"] + candidate["start"],

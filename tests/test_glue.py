@@ -332,6 +332,50 @@ class GluedNumberTest(unittest.TestCase):
             [("credit_card", "4111 1111 1111 1111")],
         )
 
+    def test_a_real_card_beside_other_numbers_is_found_without_the_word_card(self):
+        # The table guard made every window of a uniform run ambiguous, which
+        # also hid real cards sitting next to other numbers. The run's own
+        # structure carries the card's identity in three shapes.
+        for text, match in (
+            # a year glued in front — the card is anchored at the run's end
+            # and only the year group is left over;
+            ("2026 4111 1111 1111 1111", "4111 1111 1111 1111"),
+            # cards written back to back — the run tiles completely into
+            # issuer-prefixed Luhn cards, which no sliding table window
+            # does; one span per run, so the first card is the one reported;
+            ("4111 1111 1111 1111 5500 0000 0000 0004", "4111 1111 1111 1111"),
+            # a short reference chip in front — chip-created starts are held
+            # to a full 16-digit 4-4-4-4 card so the ABHA family keeps its
+            # spans.
+            ("12 4111 1111 1111 1111", "4111 1111 1111 1111"),
+        ):
+            with self.subTest(text=text):
+                found = sp.detect(text)
+                self.assertEqual(
+                    [(m["class"], m["text"]) for m in found],
+                    [("credit_card", match)],
+                )
+                self.assertEqual(found[0]["canonical"], "4111111111111111")
+        # The issuer prefix is part of the evidence: an anchored window
+        # whose leading digits name no issuer stays suppressed, and so does
+        # a card with more than one group left over on its side of the run
+        # — two junk cells read as a table row, one glued year does not.
+        self.assertFalse(
+            any(
+                m["class"] == "credit_card"
+                for m in sp.detect("9999 1234 4111 1111 1111 1111")
+            )
+        )
+        # And the two-card tiling never rescues a table row: a partial
+        # tiling (one Luhn-valid tile, one not) is exactly the
+        # sliding-window shape.
+        self.assertFalse(
+            any(
+                m["class"] == "credit_card"
+                for m in sp.detect("4111 1111 1111 1111 1111 1111 1111 1111")
+            )
+        )
+
     def test_bank_context_keeps_phone_narrows_from_splitting_an_account_run(self):
         # `9876543210 1234` is one bank-shaped run: mobile, mobile91 and
         # the NANP phone shape decline it when bank context names it AND
