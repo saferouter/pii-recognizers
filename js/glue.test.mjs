@@ -315,10 +315,17 @@ test('a real card beside other numbers is found without the word card', () => {
     // a year glued in front — the card is anchored at the run's end and
     // only the year group is left over;
     ['2026 4111 1111 1111 1111', '4111 1111 1111 1111'],
+    // the same with the year trailing — the card is anchored at the run's
+    // start;
+    ['4111 1111 1111 1111 2027', '4111 1111 1111 1111'],
     // cards written back to back — the run tiles completely into
     // issuer-prefixed Luhn cards, which no sliding table window does;
     // one span per run, so the first card is the one reported;
     ['4111 1111 1111 1111 5500 0000 0000 0004', '4111 1111 1111 1111'],
+    // the year may sit at the far edge of a tiled run, in either
+    // position: two cards plus a date.
+    ['4111 1111 1111 1111 5500 0000 0000 0004 2027', '4111 1111 1111 1111'],
+    ['2027 4111 1111 1111 1111 5500 0000 0000 0004', '4111 1111 1111 1111'],
     // a short reference chip in front — chip-created starts are held to
     // a full 16-digit 4-4-4-4 card so the ABHA family keeps its spans.
     ['12 4111 1111 1111 1111', '4111 1111 1111 1111'],
@@ -335,6 +342,19 @@ test('a real card beside other numbers is found without the word card', () => {
     !SR.detect('9999 1234 4111 1111 1111 1111').some((m) => m.class === 'credit_card'),
     'a card-like window behind two junk cells is not vouched by its prefix alone'
   );
+  // The leftover group must read like a year: that is the evidence it is
+  // a date, not another cell of the row. A random 4-digit leftover would
+  // otherwise make five uniform cells read as a card whenever one window
+  // passes Luhn (measured ~5% of such runs before the year shape).
+  for (const text of [
+    '4111 1111 1111 1111 5678',
+    '6011 1111 1111 1111 8888',
+  ]) {
+    assert.ok(
+      !SR.detect(text).some((m) => m.class === 'credit_card'),
+      text
+    );
+  }
   // And the two-card tiling never rescues a table row: a partial tiling
   // (one Luhn-valid tile, one not) is exactly the sliding-window shape.
   assert.ok(

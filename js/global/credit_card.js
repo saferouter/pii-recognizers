@@ -54,11 +54,17 @@ export function luhnValid(value) {
 // context (`card`, `visa`, ...) to be accepted — except where the run's
 // own structure carries the card's identity: a candidate whose leading
 // digits are a known issuer number (IIN) is accepted without context when
-// it is anchored at the run's edge with at most two groups left over (a
-// year or a short reference glued to a real card), or when the whole run
-// tiles into such candidates (cards written back to back). Nested
-// candidates (a card plus a short glued CVV/expiry) are not ambiguous, and
-// the pinned cases with a distinct neighbouring number stay unambiguous.
+// the run is a row of cards, not a table — walked from either edge, the
+// known-IIN Luhn candidates tile it with at most one year-shaped group
+// left over at the far edge (cards written back to back, with or without
+// a year glued on) — or when the candidate is anchored at the run's edge
+// with a known issuer prefix and exactly one year-shaped group left over
+// (a year glued to a real card: `2026 4111 1111 1111 1111`). The year
+// shape is what separates a glued date from another table cell; without
+// it, every five-cell run holding one Luhn-valid window would read as a
+// card. Nested candidates (a card plus a short glued CVV/expiry) are not
+// ambiguous, and the pinned cases with a distinct neighbouring number
+// stay unambiguous.
 const CARD_MIN_DIGITS = 13;
 const CARD_MAX_DIGITS = 19;
 const CARD_CONTEXT_KEYWORDS = Object.freeze([
@@ -94,6 +100,11 @@ function hasIssuerPrefix(text) {
   if (four >= 3528 && four <= 3589) return true; // JCB
   return false;
 }
+
+// A lone group left over at a run's edge counts as a card's date context
+// only when it reads like a year (19xx/20xx). Any other 4-digit shape is
+// indistinguishable from another cell of a table row.
+const YEAR_GROUP = /^(?:19|20)\d{2}$/;
 
 // Whether a candidate span is formatted like a card number rather than a
 // slice out of a generic digit run: ungrouped, grouped in fours with an
@@ -186,20 +197,42 @@ function narrowCard(raw, match) {
   }
   // Context-free acceptance inside a table-like run, when the run's own
   // structure carries the card's identity:
-  //   a. the run tiles completely into known-IIN Luhn card candidates —
-  //      cards written back to back (`4111 ... 5500 ...`), not a table,
-  //      whose windows only partially overlap and leave cells over;
+  //   a. the run tiles into known-IIN Luhn card candidates — cards written
+  //      back to back (`4111 ... 5500 ...`), not a table, whose windows
+  //      only partially overlap and leave cells over. The tiling is walked
+  //      from either edge and tolerates exactly one year-shaped group left
+  //      over at the far edge (`... 0004 2027` / `2027 4111 ... 0004`);
   //   b. the candidate is anchored at the run's first or last group with
-  //      at most one group left over and a known issuer prefix — a year
-  //      or reference glued to a real card (`2026 4111 1111 1111 1111`).
-  //      Two or more leftover groups read as a table row; a uniform
-  //      table's anchored windows leave six or more groups over.
+  //      exactly one year-shaped group left over and a known issuer prefix
+  //      (a year glued to a real card: `2026 4111 1111 1111 1111`).
   const tiled = new Set();
+  const tiledBack = new Set();
+  let forwardOk = false;
+  let backwardOk = false;
   {
     const byStart = new Map();
+    const byEnd = new Map();
     for (const candidate of candidates) {
       if (!byStart.has(candidate.start)) byStart.set(candidate.start, candidate);
+      if (!byEnd.has(candidate.end)) byEnd.set(candidate.end, candidate);
     }
+    // A group begins at 0 or right after a separator; these offsets drive
+    // the leftover accounting at both edges.
+    const groupStarts = [0];
+    for (const boundary of boundaries) {
+      if (boundary !== 0 && boundary !== raw.length) groupStarts.push(boundary + 1);
+    }
+    const groupsAfter = (pos) => groupStarts.reduce((n, gs) => n + (gs >= pos ? 1 : 0), 0);
+    const groupsBefore = (pos) => groupStarts.reduce((n, gs) => n + (gs < pos ? 1 : 0), 0);
+    const groupAt = (pos) => raw.slice(pos).split(/[ -]/)[0] || '';
+    const groupBefore = (pos) => {
+      let start = 0;
+      for (const gs of groupStarts) {
+        if (gs >= pos) break;
+        start = gs;
+      }
+      return raw.slice(start, pos).split(/[ -]/)[0] || '';
+    };
     let at = 0;
     while (byStart.has(at)) {
       const tile = byStart.get(at);
@@ -209,14 +242,43 @@ function narrowCard(raw, match) {
       // starts just after it.
       at = tile.end < raw.length ? tile.end + 1 : raw.length;
     }
-    if (at !== raw.length || tiled.size < 2) tiled.clear();
+    if (tiled.size >= 2
+        && (at === raw.length
+            || (groupsAfter(at) === 1 && YEAR_GROUP.test(groupAt(at))))) {
+      forwardOk = true;
+    }
+    let back = raw.length;
+    while (byEnd.has(back)) {
+      const tile = byEnd.get(back);
+      if (!luhnValid(tile.text) || !hasIssuerPrefix(tile.text)) break;
+      tiledBack.add(tile.start);
+      back = tile.start > 0 ? tile.start - 1 : 0;
+    }
+    if (tiledBack.size >= 2
+        && (back === 0
+            || (groupsBefore(back) === 1 && YEAR_GROUP.test(groupBefore(back))))) {
+      backwardOk = true;
+    }
   }
   for (const candidate of candidates) {
     if (candidate.ambiguous && !hasCardContext(match, candidate)) {
-      const anchored = (candidate.start === 0 || candidate.end === raw.length)
-        && groups.length - candidate.text.split(/[ -]/).length <= 1
-        && hasIssuerPrefix(candidate.text);
-      if (!tiled.has(candidate.start) && !anchored) continue;
+      let anchored = false;
+      if (candidate.start === 0 || candidate.end === raw.length) {
+        const leftover = groups.length - candidate.text.split(/[ -]/).length;
+        // The leftover group must read like a year: that is the evidence
+        // it is a date glued to the card, not another cell of the row.
+        if (leftover === 0) {
+          anchored = hasIssuerPrefix(candidate.text);
+        } else if (leftover === 1) {
+          const edge = candidate.start === 0
+            ? groups[groups.length - 1]
+            : groups[0];
+          anchored = hasIssuerPrefix(candidate.text) && YEAR_GROUP.test(edge);
+        }
+      }
+      const inTiling = (forwardOk && tiled.has(candidate.start))
+        || (backwardOk && tiledBack.has(candidate.start));
+      if (!inTiling && !anchored) continue;
     }
     if (luhnValid(candidate.text)) {
       return {

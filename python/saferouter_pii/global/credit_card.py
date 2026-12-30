@@ -99,6 +99,12 @@ def _has_issuer_prefix(text):
         return True
     return False
 
+
+# A lone group left over at a run's edge counts as a card's date context
+# only when it reads like a year (19xx/20xx). Any other 4-digit shape is
+# indistinguishable from another cell of a table row.
+_YEAR_GROUP = re.compile(r"(?:19|20)\d{2}")
+
 _CREDIT_CARD = re.compile(
     r"(?<![A-Za-z0-9])(?<![0-9][ -])[0-9](?:[ -]?[0-9]){12,}"
     r"(?![ -]?[0-9])(?![A-Za-z0-9])"
@@ -232,19 +238,49 @@ def _narrow_card(raw, match, options=None):
     # Context-free acceptance inside a table-like run, when the run's own
     # structure carries the card's identity:
     #
-    #   a. the run tiles completely into known-IIN Luhn card candidates —
-    #      cards written back to back (``4111 ... 5500 ...``), not a
-    #      table, whose windows only partially overlap and leave cells
-    #      over;
-    #   b. the candidate is anchored at the run's first or last group with
-    #      at most one group left over and a known issuer prefix — a year
-    #      or reference glued to a real card (``2026 4111 1111 1111
-    #      1111``). Two or more leftover groups read as a table row; a
-    #      uniform table's anchored windows leave six or more groups over.
+    #   a. the run tiles into known-IIN Luhn card candidates — cards
+    #      written back to back (``4111 ... 5500 ...``), not a table,
+    #      whose windows only partially overlap and leave cells over.
+    #      The tiling is walked from either edge and tolerates exactly
+    #      one year-shaped group left over at the far edge (``...
+    #      0004 2027`` / ``2027 4111 ... 0004``);
+    #   b. the candidate is anchored at the run's first or last group
+    #      with exactly one year-shaped group left over and a known
+    #      issuer prefix (a year glued to a real card: ``2026 4111
+    #      1111 1111 1111``).
     tiled = set()
+    tiled_back = set()
+    forward_ok = False
+    backward_ok = False
     by_start = {}
+    by_end = {}
     for candidate in candidates:
         by_start.setdefault(candidate["start"], candidate)
+        by_end.setdefault(candidate["end"], candidate)
+    # A group begins at 0 or right after a separator; these offsets drive
+    # the leftover accounting at both edges.
+    group_starts = [0]
+    for boundary in boundaries:
+        if boundary not in (0, len(raw)):
+            group_starts.append(boundary + 1)
+
+    def groups_after(pos):
+        return sum(1 for gs in group_starts if gs >= pos)
+
+    def groups_before(pos):
+        return sum(1 for gs in group_starts if gs < pos)
+
+    def group_at(pos):
+        return re.split(r"[ -]", raw[pos:])[0] if pos < len(raw) else ""
+
+    def group_before(pos):
+        start = 0
+        for gs in group_starts:
+            if gs >= pos:
+                break
+            start = gs
+        return re.split(r"[ -]", raw[start:pos])[0] if pos > start else ""
+
     at = 0
     while at in by_start:
         tile = by_start[at]
@@ -254,17 +290,62 @@ def _narrow_card(raw, match, options=None):
         # A tile ends just before its trailing separator; the next tile
         # starts just after it.
         at = tile["end"] + 1 if tile["end"] < len(raw) else len(raw)
-    if at != len(raw) or len(tiled) < 2:
-        tiled = set()
+    if (
+        len(tiled) >= 2
+        and (
+            at == len(raw)
+            or (
+                groups_after(at) == 1
+                and _YEAR_GROUP.fullmatch(group_at(at)) is not None
+            )
+        )
+    ):
+        forward_ok = True
+    back = len(raw)
+    while back in by_end:
+        tile = by_end[back]
+        if not luhn_valid(tile["text"]) or not _has_issuer_prefix(tile["text"]):
+            break
+        tiled_back.add(tile["start"])
+        back = tile["start"] - 1 if tile["start"] > 0 else 0
+    if (
+        len(tiled_back) >= 2
+        and (
+            back == 0
+            or (
+                groups_before(back) == 1
+                and _YEAR_GROUP.fullmatch(group_before(back)) is not None
+            )
+        )
+    ):
+        backward_ok = True
     for candidate in candidates:
         if candidate["ambiguous"] and not _has_card_context(match, candidate):
-            inside = len(re.split(r"[ -]", candidate["text"]))
-            anchored = (
-                candidate["start"] == 0 or candidate["end"] == len(raw)
-            ) and len(groups) - inside <= 1 and _has_issuer_prefix(
-                candidate["text"]
+            anchored = False
+            if candidate["start"] == 0 or candidate["end"] == len(raw):
+                inside = len(re.split(r"[ -]", candidate["text"]))
+                leftover = len(groups) - inside
+                # The leftover group must read like a year: that is the
+                # evidence it is a date glued to the card, not another
+                # cell of the row.
+                if leftover == 0:
+                    anchored = _has_issuer_prefix(candidate["text"])
+                elif leftover == 1:
+                    edge = (
+                        groups[-1]
+                        if candidate["start"] == 0
+                        else groups[0]
+                    )
+                    anchored = (
+                        _has_issuer_prefix(candidate["text"])
+                        and _YEAR_GROUP.fullmatch(edge) is not None
+                    )
+            in_tiling = (
+                forward_ok and candidate["start"] in tiled
+            ) or (
+                backward_ok and candidate["start"] in tiled_back
             )
-            if candidate["start"] not in tiled and not anchored:
+            if not in_tiling and not anchored:
                 continue
         if luhn_valid(candidate["text"]):
             return {
