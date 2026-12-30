@@ -1,0 +1,279 @@
+{
+  "version": "1.0",
+  "description": "Hand-labelled synthetic corpus for the credit_card recognizer with date-shaped context (the MMYY expiry change). Labels were authored from the document scenario, not from recognizer output; spans are Unicode code-point offsets. Rates measured on this corpus are synthetic-corpus rates, not real-world accuracy.",
+  "offset_unit": "unicode-code-points",
+  "measured_class": "credit_card",
+  "documents": [
+    {
+      "id": "card-after-expiry",
+      "category": "expiry-context",
+      "text": "4111 1111 1111 1111 1228",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 0,
+          "end": 19,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "card-after-expiry-two-cards",
+      "category": "expiry-context",
+      "text": "4111 1111 1111 1111 5500 0000 0000 0004 1228",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 0,
+          "end": 19,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "expiry-before-card",
+      "category": "expiry-context",
+      "text": "1228 4111 1111 1111 1111",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 5,
+          "end": 24,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "expiry-worded-before-card",
+      "category": "expiry-context",
+      "text": "expiry 1228 4111 1111 1111 1111",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 12,
+          "end": 31,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "card-beside-reference",
+      "category": "beside-numbers",
+      "text": "order 7812 ref 4111 1111 1111 1111",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 15,
+          "end": 34,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "card-with-expiry-slash",
+      "category": "beside-numbers",
+      "text": "4111 1111 1111 1111 exp 01/28",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 0,
+          "end": 19,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "card-visa-paren-expiry",
+      "category": "beside-numbers",
+      "text": "visa 4111 1111 1111 1111 (12/28)",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 5,
+          "end": 24,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "pos-debit-line",
+      "category": "transaction-line",
+      "text": "30/12/2026 POS DEBIT 4111 1111 1111 1111 1228 AUTH 123456",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 21,
+          "end": 40,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "quantity-line",
+      "category": "transaction-line",
+      "text": "24 x 4111 1111 1111 1111 1228",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 5,
+          "end": 24,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "hyphenated",
+      "category": "formatting",
+      "text": "4111-1111-1111-1111",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 0,
+          "end": 19,
+          "surface": "4111-1111-1111-1111"
+        }
+      ]
+    },
+    {
+      "id": "spaced",
+      "category": "formatting",
+      "text": "4111 1111 1111 1111",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 0,
+          "end": 19,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "visa",
+      "category": "issuer-prefixes",
+      "text": "4111 1111 1111 1111",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 0,
+          "end": 19,
+          "surface": "4111 1111 1111 1111"
+        }
+      ]
+    },
+    {
+      "id": "mastercard",
+      "category": "issuer-prefixes",
+      "text": "5500 0000 0000 0004",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 0,
+          "end": 19,
+          "surface": "5500 0000 0000 0004"
+        }
+      ]
+    },
+    {
+      "id": "amex",
+      "category": "issuer-prefixes",
+      "text": "3782 822463 10005",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 0,
+          "end": 17,
+          "surface": "3782 822463 10005"
+        }
+      ]
+    },
+    {
+      "id": "jcb",
+      "category": "issuer-prefixes",
+      "text": "3528 1234 5678 9012",
+      "labels": [
+        {
+          "class": "credit_card",
+          "start": 0,
+          "end": 19,
+          "surface": "3528 1234 5678 9012"
+        }
+      ]
+    },
+    {
+      "id": "bank-run-with-card-inside",
+      "category": "banking-tables",
+      "text": "9999 1234 4111 1111 1111 1111 2027 5678",
+      "labels": []
+    },
+    {
+      "id": "account-with-date",
+      "category": "banking-tables",
+      "text": "account 1234 5678 9012 settled 28/12/2026",
+      "labels": []
+    },
+    {
+      "id": "mastercard-2series",
+      "category": "banking-tables",
+      "text": "2200 1234 5678 9012",
+      "labels": []
+    },
+    {
+      "id": "five-groups-luhn-window",
+      "category": "banking-tables",
+      "text": "1234 5678 9012 3456 7890",
+      "labels": []
+    },
+    {
+      "id": "repeated-groups-expiry-shape",
+      "category": "expiry-lookalikes",
+      "text": "8888 8888 8888 8888 1212",
+      "labels": []
+    },
+    {
+      "id": "invalid-month-13",
+      "category": "expiry-lookalikes",
+      "text": "4111 1111 1111 1111 1328",
+      "labels": []
+    },
+    {
+      "id": "invalid-month-00",
+      "category": "expiry-lookalikes",
+      "text": "4111 1111 1111 1111 0099",
+      "labels": []
+    },
+    {
+      "id": "random-leftover",
+      "category": "expiry-lookalikes",
+      "text": "4111 1111 1111 1111 5678",
+      "labels": []
+    },
+    {
+      "id": "discover-bank-run",
+      "category": "expiry-lookalikes",
+      "text": "6011 1111 1111 1111 8888",
+      "labels": []
+    },
+    {
+      "id": "invoice-reference",
+      "category": "references",
+      "text": "invoice 2026-004471 total 1228",
+      "labels": []
+    },
+    {
+      "id": "upi-reference",
+      "category": "references",
+      "text": "UPI rajesh@okaxis ref 1228 4567 8901",
+      "labels": []
+    },
+    {
+      "id": "phone-beside-dates",
+      "category": "references",
+      "text": "+91 98765 43210 sms 28/12 1228",
+      "labels": []
+    }
+  ],
+  "notes": [
+    "Discover 6011 runs are claimed by the bank recognizer by registration order; a 6011 card is therefore a documented false-negative of the credit_card class in this corpus, not a defect introduced by the expiry change.",
+    "A card glued directly to an amount (e.g. \"Rs 4410 4111 1111 1111 1111 1228\") forms a longer digit run the bank class claims; transaction-line positives keep a separator."
+  ]
+}
