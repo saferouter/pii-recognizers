@@ -294,6 +294,29 @@
     "maestro",
     "unionpay"
   ]);
+  function hasIssuerPrefix(text) {
+    const d = [];
+    for (let i = 0; i < text.length && d.length < 4; i += 1) {
+      const c = text[i];
+      if (c >= "0" && c <= "9") d.push(c);
+      else break;
+    }
+    if (!d.length) return false;
+    if (d[0] === "4") return true;
+    const two = Number(d.slice(0, 2).join(""));
+    if (two === 34 || two === 37) return true;
+    if (two === 36 || two === 38) return true;
+    if (two === 62) return true;
+    if (two === 65) return true;
+    if (two >= 51 && two <= 55) return true;
+    const three = Number(d.slice(0, 3).join(""));
+    if (three >= 644 && three <= 649) return true;
+    if (three >= 300 && three <= 305) return true;
+    const four = Number(d.slice(0, 4).join(""));
+    if (four >= 2221 && four <= 2720) return true;
+    if (four >= 3528 && four <= 3589) return true;
+    return false;
+  }
   function hasCardLayout(text) {
     const groups = text.split(/[ -]/);
     if (groups.length === 1) return true;
@@ -316,7 +339,9 @@
     const boundaries = runBoundaries(raw);
     const starts = [0];
     const ends = [];
-    const midRun = totalDigits > CARD_MAX_DIGITS || boundaries[1] === 1;
+    const leadGroup = boundaries[1] || 0;
+    const chip = leadGroup === 2 || leadGroup === 3;
+    const midRun = totalDigits > CARD_MAX_DIGITS || leadGroup === 1 || chip;
     for (const boundary of boundaries) {
       if (boundary === 0 || boundary === raw.length) continue;
       if (midRun) starts.push(boundary + 1);
@@ -336,6 +361,10 @@
         if (count < CARD_MIN_DIGITS) continue;
         const text = raw.slice(starts[s], ends[e]);
         if (!hasCardLayout(text)) continue;
+        if (chip && totalDigits <= CARD_MAX_DIGITS && starts[s] === leadGroup + 1) {
+          const chipGroups = text.split(/[ -]/);
+          if (count !== 16 || chipGroups.length !== 4 || chipGroups.some((g) => g.length !== 4)) continue;
+        }
         candidates.push({
           start: starts[s],
           end: ends[e],
@@ -353,8 +382,26 @@
         }
       }
     }
+    const tiled = /* @__PURE__ */ new Set();
+    {
+      const byStart = /* @__PURE__ */ new Map();
+      for (const candidate of candidates) {
+        if (!byStart.has(candidate.start)) byStart.set(candidate.start, candidate);
+      }
+      let at = 0;
+      while (byStart.has(at)) {
+        const tile = byStart.get(at);
+        if (!luhnValid(tile.text) || !hasIssuerPrefix(tile.text)) break;
+        tiled.add(at);
+        at = tile.end < raw.length ? tile.end + 1 : raw.length;
+      }
+      if (at !== raw.length || tiled.size < 2) tiled.clear();
+    }
     for (const candidate of candidates) {
-      if (candidate.ambiguous && !hasCardContext(match, candidate)) continue;
+      if (candidate.ambiguous && !hasCardContext(match, candidate)) {
+        const anchored = (candidate.start === 0 || candidate.end === raw.length) && groups.length - candidate.text.split(/[ -]/).length <= 1 && hasIssuerPrefix(candidate.text);
+        if (!tiled.has(candidate.start) && !anchored) continue;
+      }
       if (luhnValid(candidate.text)) {
         return {
           start: match.start + candidate.start,
